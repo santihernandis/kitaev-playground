@@ -1,33 +1,33 @@
 """
 kitaev_chain.py -- Python port of KitaevChain.wl
 
-Cadena de Kitaev finita acoplada a tres contactos (Left, Right y Tip movil)
-en el formalismo de Keldysh estocastico (Doornenbal, Skantzaris, Stoof).
+Finite Kitaev chain coupled to three leads (Left, Right and a movable Tip)
+in the stochastic Keldysh formalism (Doornenbal, Skantzaris, Stoof).
 
-Diferencia principal respecto a la version de Mathematica
----------------------------------------------------------
-El numero de ocupacion n_j ya NO se calcula integrando numericamente sobre una
-rejilla de energias. Se usa la forma cerrada
+Main difference with respect to the Mathematica version
+-------------------------------------------------------
+The occupation number n_j is NO LONGER computed by numerical integration over
+an energy grid. The closed form is used instead:
 
     n_j = sum_c  Gamma_c/(2 pi) * Int dE f(E - nu_c) |G^r_{jc}(E)|^2
 
-con G^r_{jc}(E) = sum_m A^c_{jm} / (E - lam_m)  (lam_m = autovalores de
-H_eff = K + Sigma, todos con Im < 0) y
+with G^r_{jc}(E) = sum_m A^c_{jm} / (E - lam_m)  (lam_m = eigenvalues of
+H_eff = K + Sigma, all with Im < 0) and
 
     n_j = sum_c Gamma_c/(2 pi) sum_{m,m'} A_jm conj(A_jm')
               [Phi_c(lam_m) - conj(Phi_c(lam_m')) - i pi] / (lam_m - conj(lam_m'))
 
     Phi_c(lam) = digamma(1/2 + i (lam - nu_c) / (2 pi T))      (T > 0)
-    Phi_c(lam) = Log(lam - nu_c), y se omite el termino i pi   (T = 0)
+    Phi_c(lam) = Log(lam - nu_c), and the i pi term is dropped   (T = 0)
 
-Canales: electron en el sitio s con nu = mu_lead; hueco en n+s con nu = -mu_lead
-(la distribucion de huecos es la de electrones con potencial quimico opuesto).
+Channels: electron at site s with nu = mu_lead; hole at n+s with nu = -mu_lead
+(the hole distribution is the electron one with the opposite chemical potential).
 
-Si H_eff no es diagonalizable de forma fiable (mal condicionada), se cae
-automaticamente a la integral numerica sobre la rejilla de energias.
+If H_eff cannot be diagonalized reliably (ill-conditioned), the code falls back
+automatically to numerical integration over the energy grid.
 
-Convenciones: los indices de sitio (siteL, siteR, mSite, stateIdx) son 1-based,
-igual que en la version de Mathematica.
+Conventions: site indices (siteL, siteR, mSite, stateIdx) are 1-based, as in
+the Mathematica version.
 """
 
 from __future__ import annotations
@@ -36,27 +36,27 @@ import numpy as np
 from scipy.special import digamma
 
 # --------------------------------------------------------------------------
-# Parametros por defecto y utilidades internas
+# Default parameters and internal helpers
 # --------------------------------------------------------------------------
 
 DEFAULT_PARAMS = {
-    "Nsite": 10,        # numero de sitios
+    "Nsite": 10,        # number of sites
     "tHop": 1.0,        # hopping t
-    "mu": 0.0,          # potencial quimico de la cadena
-    "Delta": 0.5,       # apareamiento p-wave
-    "siteL": 1,         # sitio acoplado al reservorio izquierdo
-    "siteR": None,      # sitio acoplado al reservorio derecho (None -> Nsite)
-    "mSite": 2,         # sitio acoplado a la punta (tip)
+    "mu": 0.0,          # chemical potential of the chain
+    "Delta": 0.5,       # p-wave pairing
+    "siteL": 1,         # site coupled to the left reservoir
+    "siteR": None,      # site coupled to the right reservoir (None -> Nsite)
+    "mSite": 2,         # site coupled to the tip
     "GammaL": 0.5,
     "GammaR": 0.5,
     "GammaT": 0.01,
-    "eps": 0.0,         # parte real de las autoenergias
+    "eps": 0.0,         # real part of the self-energies
     "muL": 0.0,
     "muR": 0.0,
     "muT": 0.0,
     "Temp": 0.01,
-    "eta": 1e-6,        # ensanchamiento infinitesimal de G^r(E)
-    "Emax": None,       # corte de energia [-Emax, Emax] (None -> automatico)
+    "eta": 1e-6,        # infinitesimal broadening of G^r(E)
+    "Emax": None,       # energy cutoff [-Emax, Emax] (None -> automatic)
     "nE": 2001,
     "Vmax": 3.0,
     "nV": 601,
@@ -94,11 +94,11 @@ def _trapz(f, h, axis=0):
 
 
 # --------------------------------------------------------------------------
-# 1. Fisica central y solver
+# 1. Core physics and solver
 # --------------------------------------------------------------------------
 
 def kitaev_hamiltonian(params=None, **opts) -> np.ndarray:
-    """Matriz BdG 2N x 2N de la cadena (base de Nambu (a_1..a_N, a_1^dag..a_N^dag))."""
+    """2N x 2N BdG matrix of the chain (Nambu basis (a_1..a_N, a_1^dag..a_N^dag))."""
     p = merge_params(params, **opts)
     n, t, mu, d = p["Nsite"], p["tHop"], p["mu"], p["Delta"]
     if n == 1:
@@ -109,7 +109,7 @@ def kitaev_hamiltonian(params=None, **opts) -> np.ndarray:
 
 
 def self_energy_matrix(params=None, **opts) -> np.ndarray:
-    """Autoenergia retardada 2N x 2N de los contactos Left, Right y Tip."""
+    """2N x 2N retarded self-energy of the Left, Right and Tip leads."""
     p = merge_params(params, **opts)
     n = p["Nsite"]
     sig = np.zeros((2 * n, 2 * n), dtype=complex)
@@ -123,7 +123,7 @@ def self_energy_matrix(params=None, **opts) -> np.ndarray:
 
 
 def _eig_heff(heff):
-    """Diagonaliza H_eff = R diag(lam) R^-1; devuelve (lam, R, Rinv, cond, err)."""
+    """Diagonalize H_eff = R diag(lam) R^-1; returns (lam, R, Rinv, cond, err)."""
     lam, R = np.linalg.eig(heff)
     Rinv = np.linalg.inv(R)
     cond = np.linalg.cond(R)
@@ -133,10 +133,10 @@ def _eig_heff(heff):
 
 
 def greens_function_grid(heff, zs, eig=None):
-    """G^r(z) = (z - H_eff)^-1 para todo z de la rejilla, array (nE, 2N, 2N).
+    """G^r(z) = (z - H_eff)^-1 for every z on the grid, array (nE, 2N, 2N).
 
-    Se diagonaliza H_eff una vez y se contrasta con la inversa directa en
-    algunos puntos; si falla (H_eff casi defectiva) se invierte punto a punto.
+    H_eff is diagonalized once and checked against the direct inverse at a few
+    points; if that fails (H_eff nearly defective) it is inverted point by point.
     """
     zs = np.asarray(zs, dtype=complex)
     dim = heff.shape[0]
@@ -157,7 +157,7 @@ def greens_function_grid(heff, zs, eig=None):
 
 
 def solve_kitaev(params=None, **opts) -> dict:
-    """Precalcula G^r(E) en la rejilla y diagonaliza H_eff y la cadena aislada."""
+    """Precompute G^r(E) on the grid and diagonalize H_eff and the isolated chain."""
     p = merge_params(params, **opts)
     Kmat = kitaev_hamiltonian(p)
     Sigma = self_energy_matrix(p)
@@ -169,7 +169,7 @@ def solve_kitaev(params=None, **opts) -> dict:
     eig = _eig_heff(heff)
     G = greens_function_grid(heff, e_grid + 1j * p["eta"], eig)
 
-    evals, evecs = np.linalg.eigh(Kmat)          # K es real simetrica
+    evals, evecs = np.linalg.eigh(Kmat)          # K is real symmetric
     order = np.argsort(np.abs(evals), kind="stable")
 
     lam, R, Rinv, cond, err = eig
@@ -179,9 +179,9 @@ def solve_kitaev(params=None, **opts) -> dict:
         "dE": dE,
         "GList": G,
         "Evals": evals[order],
-        "Evecs": evecs[:, order].T,              # fila k = autovector k
+        "Evecs": evecs[:, order].T,              # row k = eigenvector k
         "Heff": heff,
-        "Lam": lam, "R": R, "Rinv": Rinv,        # para la ocupacion analitica
+        "Lam": lam, "R": R, "Rinv": Rinv,        # for the analytic occupation
         "EigCond": cond, "EigErr": err,
     }
 
@@ -248,7 +248,7 @@ def compute_wavefunction(sys, state_idx=1):
 
 
 def _lead_columns_weights(sys, p, e_grid):
-    """Columnas de G^r acopladas a los contactos y sus pesos Gamma * f(E)."""
+    """Columns of G^r attached to the leads and their weights Gamma * f(E)."""
     n, temp = p["Nsite"], p["Temp"]
     cols, weights = [], []
     for key, g, mu in (("L", p["GammaL"], p["muL"]),
@@ -274,10 +274,10 @@ def compute_current_profile(sys, **opts):
             "BondCurrents": (t / np.pi) * _trapz(im_m, dE)}
 
 
-# ---- Ocupacion: forma cerrada (digamma / logaritmo) -----------------------
+# ---- Occupation: closed form (digamma / logarithm) ------------------------
 
 def _occupation_channels(p):
-    """[(columna 0-based, Gamma, nu)]: electron con +mu, hueco con -mu."""
+    """[(0-based column, Gamma, nu)]: electron with +mu, hole with -mu."""
     n = p["Nsite"]
     ch = []
     for site, gam, mu in ((p["siteL"], p["GammaL"], p["muL"]),
@@ -290,13 +290,13 @@ def _occupation_channels(p):
 
 
 def occupation_analytic(lam, R, Rinv, n, channels, temp, eta=0.0):
-    """n_j = <a_j^dag a_j> en forma cerrada. lam: autovalores de H_eff (Im<0)."""
-    lam = lam - 1j * eta                          # equivale a E -> E + i eta
+    """n_j = <a_j^dag a_j> in closed form. lam: eigenvalues of H_eff (Im<0)."""
+    lam = lam - 1j * eta                          # equivalent to E -> E + i eta
     lamc = np.conj(lam)
-    den = lam[:, None] - lamc[None, :]            # nunca 0 si Im(lam) < 0
+    den = lam[:, None] - lamc[None, :]            # never 0 when Im(lam) < 0
     occ = np.zeros(n)
     for c, gam, nu in channels:
-        A = R[:n, :] * Rinv[:, c][None, :]        # residuos de G^r_{jc}, (n, dim)
+        A = R[:n, :] * Rinv[:, c][None, :]        # residues of G^r_{jc}, (n, dim)
         if temp > 0:
             phi = digamma(0.5 + 1j * (lam - nu) / (2 * np.pi * temp))
             num = phi[:, None] - np.conj(phi)[None, :] - 1j * np.pi
@@ -309,8 +309,8 @@ def occupation_analytic(lam, R, Rinv, n, channels, temp, eta=0.0):
 
 
 def compute_occupation_grid(sys, **opts):
-    """Metodo antiguo: integral numerica (trapecio) sobre la rejilla de energias.
-    Se conserva como comprobacion cruzada y como alternativa."""
+    """Old method: numerical (trapezoid) integral over the energy grid.
+    Kept as a cross-check and as a fallback."""
     p = {**sys["Params"], **opts}
     n, temp = p["Nsite"], p["Temp"]
     e_grid, dE, G = sys["eGrid"], sys["dE"], sys["GList"]
@@ -327,9 +327,9 @@ def compute_occupation_grid(sys, **opts):
     edge_ok = ratio is None or ratio < 1e-3
     warns = []
     if not ref_ok:
-        warns.append("Pico estrecho o escalon de Fermi mal resuelto; aumenta nE.")
+        warns.append("Narrow peak or Fermi step poorly resolved; increase nE.")
     if not edge_ok:
-        warns.append("Colas espectrales cortadas en +-Emax; aumenta Emax.")
+        warns.append("Spectral tails cut at +-Emax; increase Emax.")
     return {"Params": p, "Sites": np.arange(1, n + 1), "Occupation": occ,
             "Diagnostics": {"Status": "OK" if ref_ok and edge_ok else
                             ("Check grid" if ref_ok or edge_ok else "Unconverged"),
@@ -339,10 +339,10 @@ def compute_occupation_grid(sys, **opts):
 
 
 def compute_occupation(sys, **opts):
-    """Numero de ocupacion n_j en cada sitio (forma cerrada; no usa la rejilla).
+    """Occupation number n_j at every site (closed form; does not use the grid).
 
-    Se pueden sobreescribir muL, muR, muT y Temp sin recalcular G^r(E).
-    Si H_eff esta mal condicionada se usa la integral sobre la rejilla.
+    muL, muR, muT and Temp can be overridden without recomputing G^r(E).
+    If H_eff is ill-conditioned the grid integral is used instead.
     """
     p = {**sys["Params"], **opts}
     n = p["Nsite"]
@@ -351,7 +351,7 @@ def compute_occupation(sys, **opts):
             or np.any(sys["Lam"].imag - p["eta"] >= 0):
         res = compute_occupation_grid(sys, **opts)
         res["Diagnostics"]["Warnings"].insert(
-            0, f"H_eff mal condicionada (cond={cond:.2e}); se usa la rejilla.")
+            0, f"H_eff ill-conditioned (cond={cond:.2e}); using the grid.")
         res["Diagnostics"]["Method"] = "grid (fallback)"
         return res
     occ = occupation_analytic(sys["Lam"], sys["R"], sys["Rinv"], n,
@@ -364,7 +364,7 @@ def compute_occupation(sys, **opts):
 
 
 # --------------------------------------------------------------------------
-# 3. Graficas (matplotlib). Todas aceptan ax=... y devuelven (fig, ax)
+# 3. Plots (matplotlib). All accept ax=... and return (fig, ax)
 # --------------------------------------------------------------------------
 
 def _axes(ax):
@@ -432,8 +432,8 @@ def _param_label(pset):
 
 
 def plot_occupation(inp, ax=None):
-    """Acepta un resultado de compute_occupation, un sistema de solve_kitaev,
-    un dict de parametros, o una lista de dicts de parametros para comparar."""
+    """Accepts a compute_occupation result, a solve_kitaev system, a parameter
+    dict, or a list of parameter dicts to compare."""
     fig, ax = _axes(ax)
     if isinstance(inp, dict) and "Occupation" in inp:
         results, labels = [inp], [None]

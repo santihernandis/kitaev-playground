@@ -1,15 +1,15 @@
 """
-kitaev_api.py -- capa fina entre kitaev_chain.py y la interfaz web (Pyodide).
+kitaev_api.py -- thin layer between kitaev_chain.py and the web UI (Pyodide).
 
-Todas las funciones reciben/devuelven JSON (str) para cruzar la frontera JS<->Python
-sin conversiones de proxies. Corre tanto en Pyodide como en CPython normal.
+Every function takes/returns JSON strings so data crosses the JS<->Python boundary
+without proxy conversions. Runs under Pyodide as well as regular CPython.
 """
 import json
 import numpy as np
 import kitaev_chain as kc
 
-GRID_DE = 0.002          # paso de energia objetivo
-MAX_GRID_BYTES = 200e6   # tope de memoria de G^r(E)
+GRID_DE = 0.002          # target energy step
+MAX_GRID_BYTES = 200e6   # memory cap for G^r(E)
 _sys = None
 
 
@@ -39,7 +39,7 @@ def _grid_size(p):
 
 
 def solve(params_json):
-    """Resuelve la cadena; params: Nsite,tHop,mu,Delta,GammaL,GammaR,GammaT,mSite."""
+    """Solve the chain; params: Nsite, tHop, mu, Delta, GammaL, GammaR, GammaT, mSite."""
     global _sys
     p = json.loads(params_json)
     n = int(p["Nsite"])
@@ -63,12 +63,12 @@ def occupation(bias_json):
 
 
 def ldos(sites_json, emin=None, emax=None, npts=1500):
-    """LDOS submuestreada para dibujar (maximo npts puntos, conservando los picos)."""
+    """LDOS downsampled for plotting (at most npts points, peaks preserved)."""
     out = []
     for s in json.loads(sites_json):
         e, rho = kc.compute_ldos(_sys, int(s))
         step = max(1, len(e) // npts)
-        # maximo local por bloque: no se pierden picos estrechos al submuestrear
+        # per-block maximum: narrow peaks survive the downsampling
         m = (len(e) // step) * step
         eb = e[:m].reshape(-1, step).mean(axis=1)
         rb = rho[:m].reshape(-1, step).max(axis=1)

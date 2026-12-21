@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -37,6 +37,13 @@
   .twin #plot, .twin #plot2 { height:calc((100vh - 160px)/2); min-height:260px; margin-bottom:8px; }
   #plot2 { display:none; } .twin #plot2 { display:block; }
   input[type=text], select { width:100%; font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:8px; }
+  .panelopts { border-top:1px solid var(--line); margin-top:14px; }
+  [data-views].hide { display:none; }
+  .hint { font-size:12px; color:var(--mut); margin:4px 0; }
+  .chips { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:6px; }
+  .chips button { padding:4px 0; width:34px; border-radius:6px; font-size:13px; }
+  .chips button.on { background:var(--blue); border-color:var(--blue); color:#fff; }
+  .chips button.tip { box-shadow:inset 0 -3px 0 #e0792b; }
   .seg { display:flex; gap:4px; } .seg button { flex:1; padding:6px 4px; } .seg button.on { background:#e2ebf8; border-color:var(--blue); }
   #loading { position:fixed; inset:0; background:#fff; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; z-index:10; }
   .bar { width:260px; height:6px; background:#e6e9ef; border-radius:4px; overflow:hidden; } .bar i { display:block; height:100%; width:30%; background:var(--blue); animation:l 1.2s infinite ease-in-out; }
@@ -45,35 +52,48 @@
 </style>
 </head>
 <body>
-<div id="loading"><div id="loadmsg">Cargando motor numérico (primera vez ~10 s)…</div><div class="bar"><i></i></div></div>
+<div id="loading"><div id="loadmsg">Loading numerical engine (first visit takes ~10 s)…</div><div class="bar"><i></i></div></div>
 <div class="app">
 <aside>
   <h1>Kitaev Chain Playground</h1>
   <div class="status" id="status"></div>
   <div class="pending" id="pending"></div>
 
-  <div class="sec">Cadena y contactos</div>
+  <div class="sec">Chain &amp; leads</div>
   <div id="chainSliders"></div>
   <button class="primary" id="solve">Solve / Update Chain</button>
-
-  <div class="sec">Bias y temperatura (en vivo)</div>
-  <div id="fastSliders"></div>
 
   <div class="sec">Presets</div>
   <div class="btns" id="presets"></div>
 
-  <div class="sec">Ocupación</div>
-  <div class="btns"><button id="pin">+ Pin curva actual</button><button id="clear">Borrar pins</button></div>
+  <div class="panelopts">
+    <div class="sec" id="optsTitle">View options</div>
 
-  <div class="sec">LDOS · sitios</div>
-  <input type="text" id="ldosSites" value="1, 5">
+    <div data-views="Occupation,Current Profile,Transport (I-V & G)">
+      <div id="fastSliders"></div>
+    </div>
 
-  <div class="sec">Eigenstate</div>
-  <div class="row" id="stateRow"><label>#</label><input type="range" id="state" min="1" max="20" step="1" value="1"><output id="stateOut">1</output></div>
+    <div data-views="Occupation">
+      <div class="btns"><button id="pin">+ Pin current curve</button><button id="clear">Clear pins</button></div>
+    </div>
 
-  <div class="sec">Transporte</div>
-  <div class="seg" id="lead"></div>
-  <button style="width:100%;margin-top:6px" id="runTransport">Calcular I-V y conductancia</button>
+    <div data-views="LDOS">
+      <div class="hint">Sites to plot</div>
+      <div class="chips" id="ldosChips"></div>
+      <div class="btns"><button id="ldosAll">All</button><button id="ldosEnds">Ends</button><button id="ldosTip">Tip site</button></div>
+    </div>
+
+    <div data-views="Wavefunction">
+      <div class="hint">Eigenstate of the isolated chain, sorted by |E|</div>
+      <div class="row" id="stateRow"><label>State</label><input type="range" id="state" min="1" max="20" step="1" value="1"><output id="stateOut">1</output></div>
+    </div>
+
+    <div data-views="Transport (I-V & G)">
+      <div class="hint">Lead whose bias is swept</div>
+      <div class="seg" id="lead"></div>
+      <button style="width:100%;margin-top:8px" id="runTransport">Compute I-V &amp; conductance</button>
+    </div>
+  </div>
 </aside>
 <main>
   <div class="tabs" id="tabs"></div>
@@ -93,6 +113,7 @@ const PRESETS = { // Nsite tHop mu Delta GL GR GT mSite muL muR muT Temp
 const KEYS = ["Nsite","tHop","mu","Delta","GammaL","GammaR","GammaT","mSite","muL","muR","muT","Temp"];
 const VIEWS = ["Occupation","LDOS","Wavefunction","Current Profile","Transport (I-V & G)"];
 const V = {}; [...CHAIN,...FAST].forEach(s=>V[s[0]]=s[5]);
+let ldosSel = new Set([1,5]);
 let solved = null, view = "Occupation", lead = "Tip", pins = [], transport = null, transportMeta = null, py = null;
 const $ = id => document.getElementById(id);
 const fmt = (v,step)=> (step>=1? String(Math.round(v)) : String(+(+v).toPrecision(3)));
@@ -112,7 +133,7 @@ function setSlider(k,val){ const i=$("s_"+k); i.value=val; V[k]=parseFloat(i.val
 function chainDirty(){ return !solved || CHAIN.some(s=>V[s[0]]!==solved[s[0]]); }
 function updatePending(){
   const d=chainDirty(), el=$("pending");
-  el.textContent = d ? "Cambios pendientes: pulsa Solve" : "Sincronizado con G^r(E)";
+  el.textContent = d ? "Pending changes: click Solve" : "Synced with G^r(E)";
   el.className="pending "+(d?"dirty":"ok"); $("solve").classList.toggle("dirty",d);
 }
 function limitDependents(){
@@ -125,12 +146,12 @@ const call = (fn,...a)=> JSON.parse(py.globals.get(fn)(...a));
 const tick = ()=> new Promise(r=>setTimeout(r,20));
 
 async function solve(){
-  $("status").textContent="Resolviendo G^r(E)…"; await tick();
+  $("status").textContent="Solving G^r(E)…"; await tick();
   const p={}; CHAIN.forEach(s=>p[s[0]]=V[s[0]]);
   const info=call("solve", JSON.stringify(p));
   solved=p; transport=null; transportMeta=null;
-  $("status").textContent=`Listo (N=${info.N}, μ=${V.mu}, Δ=${V.Delta}, nE=${info.nE}, Emax=${info.Emax.toFixed(1)})`;
-  updatePending(); draw();
+  $("status").textContent=`Ready (N=${info.N}, μ=${V.mu}, Δ=${V.Delta}, nE=${info.nE}, Emax=${info.Emax.toFixed(1)})`;
+  buildChips(); updatePending(); draw();
 }
 function ensureSolved(){ return !!solved; }
 
@@ -145,57 +166,73 @@ function draw(){
   ["muL","muR","muT"].forEach(k=>$("row_"+k).classList.toggle("off", view.startsWith("Transport") && k===leadMu));
   if(view==="Occupation"){
     const r=call("occupation",bias()), d=r.diag;
-    $("diag").textContent=`${d.Status} | método: ${d.Method}`+(d.Condition?` | cond(R) = ${d.Condition.toExponential(2)}`:"");
+    $("diag").textContent=`${d.Status} | method: ${d.Method}`+(d.Condition?` | cond(R) = ${d.Condition.toExponential(2)}`:"");
     $("diag").style.color = d.Status==="OK"?"#1f8540":"#bf5900";
     const tr=[...pins.map(p=>({x:p.sites,y:p.occ,mode:"lines+markers",name:p.label})),
-              {x:r.sites,y:r.occ,mode:"lines+markers",name:pins.length?"Actual":"n_j",line:{width:3}}];
-    Plotly.react("plot",tr,{...LAY,title:`Ocupación (μ = ${V.mu}, Δ = ${V.Delta})`,
-      xaxis:{...LAY.xaxis,title:"Sitio j",dtick:1}, yaxis:{...LAY.yaxis,title:"n_j = ⟨c†_j c_j⟩",range:[0,1]}, showlegend:pins.length>0},CFG);
+              {x:r.sites,y:r.occ,mode:"lines+markers",name:pins.length?"Current":"n_j",line:{width:3}}];
+    Plotly.react("plot",tr,{...LAY,title:`Site occupation (μ = ${V.mu}, Δ = ${V.Delta})`,
+      xaxis:{...LAY.xaxis,title:"Site index j",dtick:1}, yaxis:{...LAY.yaxis,title:"n_j = ⟨c†_j c_j⟩",range:[0,1]}, showlegend:pins.length>0},CFG);
   } else if(view==="LDOS"){
-    const n=Math.round(solved.Nsite);
-    let sites=$("ldosSites").value.split(/[,;\s]+/).map(Number).filter(s=>Number.isInteger(s)&&s>=1&&s<=n);
-    if(!sites.length) sites=[1];
-    const r=call("ldos",JSON.stringify([...new Set(sites)].sort((a,b)=>a-b)));
-    Plotly.react("plot",r.map(o=>({x:o.e,y:o.rho,mode:"lines",name:`Sitio ${o.site}`})),
-      {...LAY,title:`Densidad local de estados (Δ = ${solved.Delta})`,xaxis:{...LAY.xaxis,title:"Energía E",range:[-4.5,4.5]},yaxis:{...LAY.yaxis,title:"ρ_j(E)"}},CFG);
+    const sites=[...ldosSel].sort((x,y)=>x-y);
+    if(!sites.length){ Plotly.react("plot",[],{...LAY,annotations:[{text:"Select at least one site",showarrow:false,font:{size:15,color:"#888"}}],xaxis:{visible:false},yaxis:{visible:false}},CFG); return; }
+    const r=call("ldos",JSON.stringify(sites));
+    Plotly.react("plot",r.map(o=>({x:o.e,y:o.rho,mode:"lines",name:`Site ${o.site}`})),
+      {...LAY,title:`Local density of states (Δ = ${solved.Delta})`,xaxis:{...LAY.xaxis,title:"Energy E",range:[-4.5,4.5]},yaxis:{...LAY.yaxis,title:"ρ_j(E)"}},CFG);
   } else if(view==="Wavefunction"){
     const r=call("wavefunction",+$("state").value);
     Plotly.react("plot",[{x:r.sites,y:r.total,mode:"lines+markers",name:"Total |u|²+|v|²"},
-      {x:r.sites,y:r.electron,mode:"lines+markers",name:"Electrón |u|²",line:{dash:"dash"}},
-      {x:r.sites,y:r.hole,mode:"lines+markers",name:"Hueco |v|²",line:{dash:"dot"}}],
-      {...LAY,title:`Estado #${r.idx} (E = ${(+r.energy).toPrecision(4)}) · cadena aislada`,xaxis:{...LAY.xaxis,title:"Sitio j",dtick:1},yaxis:{...LAY.yaxis,title:"Densidad de probabilidad"}},CFG);
+      {x:r.sites,y:r.electron,mode:"lines+markers",name:"Electron |u|²",line:{dash:"dash"}},
+      {x:r.sites,y:r.hole,mode:"lines+markers",name:"Hole |v|²",line:{dash:"dot"}}],
+      {...LAY,title:`State #${r.idx} (E = ${(+r.energy).toPrecision(4)}) · isolated chain`,xaxis:{...LAY.xaxis,title:"Site index j",dtick:1},yaxis:{...LAY.yaxis,title:"Probability density"}},CFG);
   } else if(view==="Current Profile"){
     const r=call("current_profile",bias());
-    if(!r.bonds.length){ Plotly.react("plot",[],{...LAY,title:"Se necesitan al menos 2 sitios"},CFG); return; }
+    if(!r.bonds.length){ Plotly.react("plot",[],{...LAY,title:"At least 2 sites are needed"},CFG); return; }
     Plotly.react("plot",[{x:r.bonds,y:r.I,mode:"lines+markers",fill:"tozeroy",name:"I"}],
-      {...LAY,title:`Perfil de corriente (Δ = ${solved.Delta}, tip en m = ${r.tip})`,xaxis:{...LAY.xaxis,title:"Enlace j (sitio j → j+1)",dtick:1},
+      {...LAY,title:`Spatial current profile (Δ = ${solved.Delta}, tip at m = ${r.tip})`,xaxis:{...LAY.xaxis,title:"Bond j (site j → j+1)",dtick:1},
        yaxis:{...LAY.yaxis,title:"I_{j→j+1}"},shapes:[{type:"line",x0:r.tip-.5,x1:r.tip-.5,yref:"paper",y0:0,y1:1,line:{color:"red",dash:"dash",width:1}}]},CFG);
   } else {
     if(!transport){
-      const msg={...LAY,annotations:[{text:"Pulsa «Calcular I-V y conductancia»",showarrow:false,font:{size:15,color:"#888"}}],xaxis:{visible:false},yaxis:{visible:false}};
+      const msg={...LAY,annotations:[{text:"Click “Compute I-V & conductance”",showarrow:false,font:{size:15,color:"#888"}}],xaxis:{visible:false},yaxis:{visible:false}};
       Plotly.react("plot",[],msg,CFG); Plotly.react("plot2",[],{...msg,annotations:[]},CFG); return;
     }
     const stale = transportMeta!==lead+"|"+bias();
     const t=transport;
-    Plotly.react("plot",[{x:t.vmid,y:t.g,mode:"lines"}],{...LAY,title:`${t.lead}: conductancia (sitio ${t.site})${stale?" — desactualizado":""}`,
+    Plotly.react("plot",[{x:t.vmid,y:t.g,mode:"lines"}],{...LAY,title:`${t.lead}: conductance (site ${t.site})${stale?" — outdated":""}`,
       xaxis:{...LAY.xaxis,title:"Bias V"},yaxis:{...LAY.yaxis,title:"G (2e²/h)"}},CFG);
-    Plotly.react("plot2",[{x:t.v,y:t.i,mode:"lines"}],{...LAY,title:`${t.lead}: curva I-V`,xaxis:{...LAY.xaxis,title:"Bias V"},yaxis:{...LAY.yaxis,title:"Corriente I"}},CFG);
+    Plotly.react("plot2",[{x:t.v,y:t.i,mode:"lines"}],{...LAY,title:`${t.lead}: I-V curve`,xaxis:{...LAY.xaxis,title:"Bias V"},yaxis:{...LAY.yaxis,title:"Current I"}},CFG);
   }
 }
 
 async function runTransport(){
   if(!solved) return;
-  $("status").textContent=`Calculando transporte (${lead})…`; await tick();
+  $("status").textContent=`Computing transport (${lead})…`; await tick();
   transport=call("transport",lead,bias()); transportMeta=lead+"|"+bias();
-  $("status").textContent=`Transporte listo (${lead}).`; setView("Transport (I-V & G)");
+  $("status").textContent=`Transport ready (${lead}).`; setView("Transport (I-V & G)");
 }
-function setView(v){ view=v; [...$("tabs").children].forEach(b=>b.classList.toggle("on",b.textContent===v)); draw(); window.dispatchEvent(new Event("resize")); }
+function buildChips(){
+  const n=Math.round(solved.Nsite), host=$("ldosChips");
+  ldosSel=new Set([...ldosSel].filter(x=>x<=n)); if(!ldosSel.size) ldosSel.add(1);
+  host.innerHTML="";
+  for(let j=1;j<=n;j++){
+    const b=document.createElement("button"); b.textContent=j;
+    b.className=(ldosSel.has(j)?"on ":"")+(j===solved.mSite?"tip":"");
+    b.title=j===solved.mSite?"Tip site":"";
+    b.onclick=()=>{ ldosSel.has(j)?ldosSel.delete(j):ldosSel.add(j); buildChips(); draw(); };
+    host.appendChild(b);
+  }
+}
+function pickSites(arr){ ldosSel=new Set(arr); buildChips(); draw(); }
+function showOptions(){
+  document.querySelectorAll("[data-views]").forEach(el=>el.classList.toggle("hide",!el.dataset.views.split(",").includes(view)));
+  $("optsTitle").textContent=view.replace(" (I-V & G)","")+" options";
+}
+function setView(v){ view=v; [...$("tabs").children].forEach(b=>b.classList.toggle("on",b.textContent===v)); showOptions(); draw(); window.dispatchEvent(new Event("resize")); }
 function applyPreset(name){
   setSlider("Nsite",PRESETS[name][0]); limitDependents();
   KEYS.forEach((k,i)=>setSlider(k,PRESETS[name][i])); solve();
 }
 
-// ---------- montaje ----------
+// ---------- setup ----------
 function build(){
   CHAIN.forEach(s=>mkSlider($("chainSliders"),s,k=>{ if(k==="Nsite") limitDependents(); updatePending(); }));
   FAST.forEach(s=>mkSlider($("fastSliders"),s,()=>redraw()));
@@ -207,7 +244,9 @@ function build(){
   $("pin").onclick=()=>{ const r=call("occupation",bias());
     pins.push({sites:r.sites,occ:r.occ,label:`N=${solved.Nsite}, μ=${solved.mu}, Δ=${solved.Delta}, μL=${V.muL}, μR=${V.muR}, T=${V.Temp}`}); draw(); };
   $("clear").onclick=()=>{ pins=[]; draw(); };
-  $("ldosSites").addEventListener("change",draw);
+  $("ldosAll").onclick=()=>pickSites(Array.from({length:Math.round(solved.Nsite)},(_,i)=>i+1));
+  $("ldosEnds").onclick=()=>pickSites([1,Math.round(solved.Nsite)]);
+  $("ldosTip").onclick=()=>pickSites([solved.mSite]);
   $("state").addEventListener("input",e=>{ $("stateOut").textContent=e.target.value; if(view==="Wavefunction") redraw(); });
   setView("Occupation");
 }
@@ -216,7 +255,7 @@ function build(){
   build();
   try{
     py = await loadPyodide();
-    $("loadmsg").textContent="Cargando numpy y scipy…";
+    $("loadmsg").textContent="Loading numpy and scipy…";
     await py.loadPackage(["numpy","scipy"]);
     for (const f of ["kitaev_chain.py","kitaev_api.py"]){
       const src = await (await fetch(f)).text(); py.FS.writeFile(f,src);
@@ -224,7 +263,7 @@ function build(){
     py.runPython(`import sys; sys.path.insert(0,'.')\nfrom kitaev_api import *`);
     $("loading").style.display="none";
     await solve();
-  }catch(e){ $("loadmsg").textContent="Error al cargar: "+e; console.error(e); }
+  }catch(e){ $("loadmsg").textContent="Failed to load: "+e; console.error(e); }
 })();
 </script>
 </body>
