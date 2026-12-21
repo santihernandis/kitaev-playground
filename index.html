@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Kitaev Chain Playground</title>
+<meta name="description" content="Interactive explorer for a finite Kitaev chain with Majorana end modes, coupled to three leads. Runs entirely in your browser.">
+<meta name="theme-color" content="#2e73c7">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="icon" type="image/png" sizes="180x180" href="apple-touch-icon.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
 <script src="https://cdn.jsdelivr.net/pyodide/v0.27.7/full/pyodide.js"></script>
 <style>
@@ -11,9 +16,12 @@
   * { box-sizing: border-box; }
   body { margin:0; font:14px/1.35 system-ui,-apple-system,Segoe UI,sans-serif; color:var(--txt); background:var(--bg); }
   .app { display:grid; grid-template-columns: 320px 1fr; min-height:100vh; }
-  aside { background:#fff; border-right:1px solid var(--line); padding:16px; overflow-y:auto; max-height:100vh; position:sticky; top:0; }
+  aside { background:linear-gradient(180deg,#fff 0%,#fbfcfe 100%); box-shadow:2px 0 14px rgba(20,35,60,.04); border-right:1px solid var(--line); padding:16px; overflow-y:auto; max-height:100vh; position:sticky; top:0; }
   main { padding:16px 20px; min-width:0; }
-  h1 { font-size:18px; margin:0 0 2px; }
+  .brand { display:flex; align-items:center; gap:12px; margin-bottom:10px; padding-bottom:12px; border-bottom:1px solid var(--line); }
+  .brand img { border-radius:10px; box-shadow:0 2px 8px rgba(23,63,122,.25); }
+  h1 { font-size:19px; line-height:1.1; margin:0; letter-spacing:-.3px; color:#14233c; }
+  .brand .sub { font-size:11px; font-weight:600; letter-spacing:.28em; color:var(--blue); margin-top:3px; }
   .status { font-size:12px; color:var(--mut); min-height:16px; }
   .pending { font-size:12px; min-height:16px; margin-bottom:8px; }
   .pending.dirty { color:#bf5900; } .pending.ok { color:#26803f; }
@@ -30,9 +38,9 @@
   .btns { display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; } .btns button { flex:1; }
   .tabs { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px; }
   .tabs button { flex:1; min-width:110px; padding:11px 8px; font-size:15px; border-radius:10px; }
-  .tabs button.on { background:var(--blue); border-color:var(--blue); color:#fff; font-weight:600; }
+  .tabs button.on { background:linear-gradient(180deg,#3a86e0,#2e73c7); border-color:var(--blue); color:#fff; font-weight:600; box-shadow:0 3px 10px rgba(46,115,199,.35); }
   .diag { font-size:12px; min-height:18px; margin:2px 2px 6px; }
-  #plot, #plot2 { width:100%; background:#fff; border:1px solid var(--line); border-radius:10px; }
+  #plot, #plot2 { width:100%; background:#fff; border:1px solid var(--line); border-radius:14px; box-shadow:0 2px 12px rgba(20,35,60,.05); overflow:hidden; }
   #plot { height:calc(100vh - 150px); min-height:380px; }
   .twin #plot, .twin #plot2 { height:calc((100vh - 160px)/2); min-height:260px; margin-bottom:8px; }
   #plot2 { display:none; } .twin #plot2 { display:block; }
@@ -55,7 +63,10 @@
 <div id="loading"><div id="loadmsg">Loading numerical engine (first visit takes ~10 s)…</div><div class="bar"><i></i></div></div>
 <div class="app">
 <aside>
-  <h1>Kitaev Chain Playground</h1>
+  <header class="brand">
+    <img src="favicon.svg" alt="" width="42" height="42">
+    <div><h1>Kitaev Chain</h1><div class="sub">PLAYGROUND</div></div>
+  </header>
   <div class="status" id="status"></div>
   <div class="pending" id="pending"></div>
 
