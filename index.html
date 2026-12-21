@@ -91,7 +91,6 @@
     <div data-views="Transport (I-V & G)">
       <div class="hint">Lead whose bias is swept</div>
       <div class="seg" id="lead"></div>
-      <button style="width:100%;margin-top:8px" id="runTransport">Compute I-V &amp; conductance</button>
     </div>
   </div>
 </aside>
@@ -104,17 +103,17 @@
 
 <script>
 const CHAIN = [ // key, label, min, max, step, init
-  ["Nsite","Nsite",3,24,1,10], ["tHop","t",0.1,2,0.1,1], ["mu","μ",-3,3,0.1,0],
-  ["Delta","Δ",0,1.5,0.05,0.5], ["GammaL","Γ_L",0,2,0.05,0.5], ["GammaR","Γ_R",0,2,0.05,0.5],
-  ["GammaT","Γ_T",0,1,0.01,0.01], ["mSite","mSite",1,10,1,2]];
-const FAST = [["muL","μ_L",-10,10,0.1,0],["muR","μ_R",-10,10,0.1,0],["muT","μ_T",-10,10,0.1,0],["Temp","Temp",0.005,0.5,0.005,0.01]];
+  ["Nsite","Nsite",3,24,1,10], ["tHop","<i>t</i>",0.1,2,0.1,1], ["mu","<i>μ</i>",-3,3,0.1,0],
+  ["Delta","<i>Δ</i>",0,1.5,0.05,0.5], ["GammaL","Γ<sub>L</sub>",0,2,0.05,0.5], ["GammaR","Γ<sub>R</sub>",0,2,0.05,0.5],
+  ["GammaT","Γ<sub>T</sub>",0,1,0.01,0.01], ["mSite","mSite",1,10,1,2]];
+const FAST = [["muL","μ<sub>L</sub>",-10,10,0.1,0],["muR","μ<sub>R</sub>",-10,10,0.1,0],["muT","μ<sub>T</sub>",-10,10,0.1,0],["Temp","Temp",0.005,0.5,0.005,0.01]];
 const PRESETS = { // Nsite tHop mu Delta GL GR GT mSite muL muR muT Temp
   Majorana:[10,1,0,1,.5,.5,0,1,0,0,0,.01], Normal:[10,1,0,0,.5,.5,0,1,0,0,0,.01], Biased:[10,1,0,.5,.5,.5,.01,2,.8,-.8,0,.02]};
 const KEYS = ["Nsite","tHop","mu","Delta","GammaL","GammaR","GammaT","mSite","muL","muR","muT","Temp"];
 const VIEWS = ["Occupation","LDOS","Wavefunction","Current Profile","Transport (I-V & G)"];
 const V = {}; [...CHAIN,...FAST].forEach(s=>V[s[0]]=s[5]);
 let ldosSel = new Set([1,5]);
-let solved = null, view = "Occupation", lead = "Tip", pins = [], transport = null, transportMeta = null, py = null;
+let solved = null, view = "Occupation", lead = "Tip", pins = [], transport = null, transportKey = null, trTimer = 0, solveId = 0, py = null;
 const $ = id => document.getElementById(id);
 const fmt = (v,step)=> (step>=1? String(Math.round(v)) : String(+(+v).toPrecision(3)));
 const LAY = {margin:{l:60,r:20,t:40,b:50}, font:{size:13}, paper_bgcolor:"#fff", plot_bgcolor:"#fff", xaxis:{gridcolor:"#eceff4",zeroline:false}, yaxis:{gridcolor:"#eceff4",zeroline:false}};
@@ -149,13 +148,14 @@ async function solve(){
   $("status").textContent="Solving G^r(E)…"; await tick();
   const p={}; CHAIN.forEach(s=>p[s[0]]=V[s[0]]);
   const info=call("solve", JSON.stringify(p));
-  solved=p; transport=null; transportMeta=null;
-  $("status").textContent=`Ready (N=${info.N}, μ=${V.mu}, Δ=${V.Delta}, nE=${info.nE}, Emax=${info.Emax.toFixed(1)})`;
+  solved=p; transport=null; transportKey=null; solveId++;
+  $("status").textContent=`Ready (N=${info.N}, μ=${V.mu}, Δ=${V.Delta})`;
   buildChips(); updatePending(); draw();
 }
 function ensureSolved(){ return !!solved; }
 
-let raf=0; const redraw=()=>{ cancelAnimationFrame(raf); raf=requestAnimationFrame(draw); };
+let raf=0, deb=0; const redraw=()=>{ cancelAnimationFrame(raf); clearTimeout(deb);
+  if(view.startsWith("Transport")) deb=setTimeout(draw,250); else raf=requestAnimationFrame(draw); };
 
 function draw(){
   if(!ensureSolved()) return;
@@ -170,45 +170,42 @@ function draw(){
     $("diag").style.color = d.Status==="OK"?"#1f8540":"#bf5900";
     const tr=[...pins.map(p=>({x:p.sites,y:p.occ,mode:"lines+markers",name:p.label})),
               {x:r.sites,y:r.occ,mode:"lines+markers",name:pins.length?"Current":"n_j",line:{width:3}}];
-    Plotly.react("plot",tr,{...LAY,title:`Site occupation (μ = ${V.mu}, Δ = ${V.Delta})`,
-      xaxis:{...LAY.xaxis,title:"Site index j",dtick:1}, yaxis:{...LAY.yaxis,title:"n_j = ⟨c†_j c_j⟩",range:[0,1]}, showlegend:pins.length>0},CFG);
+    Plotly.react("plot",tr,{...LAY,title:`Site occupation (<i>μ</i> = ${V.mu}, <i>Δ</i> = ${V.Delta})`,
+      xaxis:{...LAY.xaxis,title:"Site index <i>j</i>",dtick:1}, yaxis:{...LAY.yaxis,title:"n<sub>j</sub> = ⟨c<sub>j</sub><sup>†</sup>c<sub>j</sub>⟩",range:[0,1]}, showlegend:pins.length>0},CFG);
   } else if(view==="LDOS"){
     const sites=[...ldosSel].sort((x,y)=>x-y);
     if(!sites.length){ Plotly.react("plot",[],{...LAY,annotations:[{text:"Select at least one site",showarrow:false,font:{size:15,color:"#888"}}],xaxis:{visible:false},yaxis:{visible:false}},CFG); return; }
     const r=call("ldos",JSON.stringify(sites));
     Plotly.react("plot",r.map(o=>({x:o.e,y:o.rho,mode:"lines",name:`Site ${o.site}`})),
-      {...LAY,title:`Local density of states (Δ = ${solved.Delta})`,xaxis:{...LAY.xaxis,title:"Energy E",range:[-4.5,4.5]},yaxis:{...LAY.yaxis,title:"ρ_j(E)"}},CFG);
+      {...LAY,title:`Local density of states (<i>Δ</i> = ${solved.Delta})`,xaxis:{...LAY.xaxis,title:"Energy <i>E</i>",range:[-4.5,4.5]},yaxis:{...LAY.yaxis,title:"ρ<sub>j</sub>(E)"}},CFG);
   } else if(view==="Wavefunction"){
     const r=call("wavefunction",+$("state").value);
     Plotly.react("plot",[{x:r.sites,y:r.total,mode:"lines+markers",name:"Total |u|²+|v|²"},
       {x:r.sites,y:r.electron,mode:"lines+markers",name:"Electron |u|²",line:{dash:"dash"}},
       {x:r.sites,y:r.hole,mode:"lines+markers",name:"Hole |v|²",line:{dash:"dot"}}],
-      {...LAY,title:`State #${r.idx} (E = ${(+r.energy).toPrecision(4)}) · isolated chain`,xaxis:{...LAY.xaxis,title:"Site index j",dtick:1},yaxis:{...LAY.yaxis,title:"Probability density"}},CFG);
+      {...LAY,title:`State #${r.idx} (E = ${(+r.energy).toPrecision(4)}) · isolated chain`,xaxis:{...LAY.xaxis,title:"Site index <i>j</i>",dtick:1},yaxis:{...LAY.yaxis,title:"Probability density"}},CFG);
   } else if(view==="Current Profile"){
     const r=call("current_profile",bias());
     if(!r.bonds.length){ Plotly.react("plot",[],{...LAY,title:"At least 2 sites are needed"},CFG); return; }
     Plotly.react("plot",[{x:r.bonds,y:r.I,mode:"lines+markers",fill:"tozeroy",name:"I"}],
-      {...LAY,title:`Spatial current profile (Δ = ${solved.Delta}, tip at m = ${r.tip})`,xaxis:{...LAY.xaxis,title:"Bond j (site j → j+1)",dtick:1},
-       yaxis:{...LAY.yaxis,title:"I_{j→j+1}"},shapes:[{type:"line",x0:r.tip-.5,x1:r.tip-.5,yref:"paper",y0:0,y1:1,line:{color:"red",dash:"dash",width:1}}]},CFG);
+      {...LAY,title:`Spatial current profile (<i>Δ</i> = ${solved.Delta}, tip at <i>m</i> = ${r.tip})`,xaxis:{...LAY.xaxis,title:"Bond <i>j</i> (site <i>j</i> → <i>j</i>+1)",dtick:1},
+       yaxis:{...LAY.yaxis,title:"I<sub>j→j+1</sub>"},shapes:[{type:"line",x0:r.tip-.5,x1:r.tip-.5,yref:"paper",y0:0,y1:1,line:{color:"red",dash:"dash",width:1}}]},CFG);
   } else {
-    if(!transport){
-      const msg={...LAY,annotations:[{text:"Click “Compute I-V & conductance”",showarrow:false,font:{size:15,color:"#888"}}],xaxis:{visible:false},yaxis:{visible:false}};
-      Plotly.react("plot",[],msg,CFG); Plotly.react("plot2",[],{...msg,annotations:[]},CFG); return;
+    const key=lead+"|"+bias()+"|"+solveId;
+    if(transportKey!==key){
+      $("status").textContent=`Computing transport (${lead})…`;
+      clearTimeout(trTimer);
+      trTimer=setTimeout(()=>{ if(view.startsWith("Transport")){ transport=call("transport",lead,bias()); transportKey=key;
+        $("status").textContent=`Transport ready (${lead}).`; draw(); } },30);
+      if(!transport) return;
     }
-    const stale = transportMeta!==lead+"|"+bias();
-    const t=transport;
+    const t=transport, stale=transportKey!==key;
     Plotly.react("plot",[{x:t.vmid,y:t.g,mode:"lines"}],{...LAY,title:`${t.lead}: conductance (site ${t.site})${stale?" — outdated":""}`,
-      xaxis:{...LAY.xaxis,title:"Bias V"},yaxis:{...LAY.yaxis,title:"G (2e²/h)"}},CFG);
-    Plotly.react("plot2",[{x:t.v,y:t.i,mode:"lines"}],{...LAY,title:`${t.lead}: I-V curve`,xaxis:{...LAY.xaxis,title:"Bias V"},yaxis:{...LAY.yaxis,title:"Current I"}},CFG);
+      xaxis:{...LAY.xaxis,title:"Bias <i>V</i>"},yaxis:{...LAY.yaxis,title:"G (2e²/h)"}},CFG);
+    Plotly.react("plot2",[{x:t.v,y:t.i,mode:"lines"}],{...LAY,title:`${t.lead}: I-V curve`,xaxis:{...LAY.xaxis,title:"Bias <i>V</i>"},yaxis:{...LAY.yaxis,title:"Current <i>I</i>"}},CFG);
   }
 }
 
-async function runTransport(){
-  if(!solved) return;
-  $("status").textContent=`Computing transport (${lead})…`; await tick();
-  transport=call("transport",lead,bias()); transportMeta=lead+"|"+bias();
-  $("status").textContent=`Transport ready (${lead}).`; setView("Transport (I-V & G)");
-}
 function buildChips(){
   const n=Math.round(solved.Nsite), host=$("ldosChips");
   ldosSel=new Set([...ldosSel].filter(x=>x<=n)); if(!ldosSel.size) ldosSel.add(1);
@@ -240,7 +237,7 @@ function build(){
   Object.keys(PRESETS).forEach(n=>{ const b=document.createElement("button"); b.textContent=n; b.onclick=()=>applyPreset(n); $("presets").appendChild(b); });
   ["Tip","Left","Right"].forEach(l=>{ const b=document.createElement("button"); b.textContent=l; b.className=l===lead?"on":"";
     b.onclick=()=>{ lead=l; [...$("lead").children].forEach(x=>x.classList.toggle("on",x.textContent===l)); draw(); }; $("lead").appendChild(b); });
-  $("solve").onclick=solve; $("runTransport").onclick=runTransport;
+  $("solve").onclick=solve;
   $("pin").onclick=()=>{ const r=call("occupation",bias());
     pins.push({sites:r.sites,occ:r.occ,label:`N=${solved.Nsite}, μ=${solved.mu}, Δ=${solved.Delta}, μL=${V.muL}, μR=${V.muR}, T=${V.Temp}`}); draw(); };
   $("clear").onclick=()=>{ pins=[]; draw(); };
