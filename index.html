@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kitaev Chain Playground</title>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.27.7/full/pyodide.js"></script>
+<style>
+  :root { --blue:#2e73c7; --bg:#f6f7f9; --line:#d9dde4; --txt:#1c2330; --mut:#667085; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.35 system-ui,-apple-system,Segoe UI,sans-serif; color:var(--txt); background:var(--bg); }
+  .app { display:grid; grid-template-columns: 320px 1fr; min-height:100vh; }
+  aside { background:#fff; border-right:1px solid var(--line); padding:16px; overflow-y:auto; max-height:100vh; position:sticky; top:0; }
+  main { padding:16px 20px; min-width:0; }
+  h1 { font-size:18px; margin:0 0 2px; }
+  .status { font-size:12px; color:var(--mut); min-height:16px; }
+  .pending { font-size:12px; min-height:16px; margin-bottom:8px; }
+  .pending.dirty { color:#bf5900; } .pending.ok { color:#26803f; }
+  .sec { font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--mut); margin:14px 0 4px; }
+  .row { display:grid; grid-template-columns: 52px 1fr 52px; align-items:center; gap:8px; margin:3px 0; }
+  .row label { font-size:13px; } .row output { font-variant-numeric:tabular-nums; text-align:right; font-size:13px; }
+  .row.off { opacity:.4; }
+  input[type=range] { width:100%; accent-color:var(--blue); }
+  button { font:inherit; border:1px solid var(--line); background:#fff; border-radius:8px; padding:7px 10px; cursor:pointer; }
+  button:hover { background:#eef1f6; }
+  button.primary { background:var(--blue); border-color:var(--blue); color:#fff; font-weight:600; width:100%; margin-top:8px; }
+  button.primary:hover { background:#255fa5; }
+  button.primary.dirty { box-shadow:0 0 0 3px #f7c58f; }
+  .btns { display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; } .btns button { flex:1; }
+  .tabs { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px; }
+  .tabs button { flex:1; min-width:110px; padding:11px 8px; font-size:15px; border-radius:10px; }
+  .tabs button.on { background:var(--blue); border-color:var(--blue); color:#fff; font-weight:600; }
+  .diag { font-size:12px; min-height:18px; margin:2px 2px 6px; }
+  #plot, #plot2 { width:100%; background:#fff; border:1px solid var(--line); border-radius:10px; }
+  #plot { height:calc(100vh - 150px); min-height:380px; }
+  .twin #plot, .twin #plot2 { height:calc((100vh - 160px)/2); min-height:260px; margin-bottom:8px; }
+  #plot2 { display:none; } .twin #plot2 { display:block; }
+  input[type=text], select { width:100%; font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:8px; }
+  .seg { display:flex; gap:4px; } .seg button { flex:1; padding:6px 4px; } .seg button.on { background:#e2ebf8; border-color:var(--blue); }
+  #loading { position:fixed; inset:0; background:#fff; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; z-index:10; }
+  .bar { width:260px; height:6px; background:#e6e9ef; border-radius:4px; overflow:hidden; } .bar i { display:block; height:100%; width:30%; background:var(--blue); animation:l 1.2s infinite ease-in-out; }
+  @keyframes l { 0%{margin-left:-30%} 100%{margin-left:100%} }
+  @media (max-width: 820px) { .app { grid-template-columns:1fr; } aside { position:static; max-height:none; border-right:0; border-bottom:1px solid var(--line); } #plot { height:420px; } }
+</style>
+</head>
+<body>
+<div id="loading"><div id="loadmsg">Cargando motor numérico (primera vez ~10 s)…</div><div class="bar"><i></i></div></div>
+<div class="app">
+<aside>
+  <h1>Kitaev Chain Playground</h1>
+  <div class="status" id="status"></div>
+  <div class="pending" id="pending"></div>
+
+  <div class="sec">Cadena y contactos</div>
+  <div id="chainSliders"></div>
+  <button class="primary" id="solve">Solve / Update Chain</button>
+
+  <div class="sec">Bias y temperatura (en vivo)</div>
+  <div id="fastSliders"></div>
+
+  <div class="sec">Presets</div>
+  <div class="btns" id="presets"></div>
+
+  <div class="sec">Ocupación</div>
+  <div class="btns"><button id="pin">+ Pin curva actual</button><button id="clear">Borrar pins</button></div>
+
+  <div class="sec">LDOS · sitios</div>
+  <input type="text" id="ldosSites" value="1, 5">
+
+  <div class="sec">Eigenstate</div>
+  <div class="row" id="stateRow"><label>#</label><input type="range" id="state" min="1" max="20" step="1" value="1"><output id="stateOut">1</output></div>
+
+  <div class="sec">Transporte</div>
+  <div class="seg" id="lead"></div>
+  <button style="width:100%;margin-top:6px" id="runTransport">Calcular I-V y conductancia</button>
+</aside>
+<main>
+  <div class="tabs" id="tabs"></div>
+  <div class="diag" id="diag"></div>
+  <div id="plot"></div><div id="plot2"></div>
+</main>
+</div>
+
+<script>
+const CHAIN = [ // key, label, min, max, step, init
+  ["Nsite","Nsite",3,24,1,10], ["tHop","t",0.1,2,0.1,1], ["mu","μ",-3,3,0.1,0],
+  ["Delta","Δ",0,1.5,0.05,0.5], ["GammaL","Γ_L",0,2,0.05,0.5], ["GammaR","Γ_R",0,2,0.05,0.5],
+  ["GammaT","Γ_T",0,1,0.01,0.01], ["mSite","mSite",1,10,1,2]];
+const FAST = [["muL","μ_L",-10,10,0.1,0],["muR","μ_R",-10,10,0.1,0],["muT","μ_T",-10,10,0.1,0],["Temp","Temp",0.005,0.5,0.005,0.01]];
+const PRESETS = { // Nsite tHop mu Delta GL GR GT mSite muL muR muT Temp
+  Majorana:[10,1,0,1,.5,.5,0,1,0,0,0,.01], Normal:[10,1,0,0,.5,.5,0,1,0,0,0,.01], Biased:[10,1,0,.5,.5,.5,.01,2,.8,-.8,0,.02]};
+const KEYS = ["Nsite","tHop","mu","Delta","GammaL","GammaR","GammaT","mSite","muL","muR","muT","Temp"];
+const VIEWS = ["Occupation","LDOS","Wavefunction","Current Profile","Transport (I-V & G)"];
+const V = {}; [...CHAIN,...FAST].forEach(s=>V[s[0]]=s[5]);
+let solved = null, view = "Occupation", lead = "Tip", pins = [], transport = null, transportMeta = null, py = null;
+const $ = id => document.getElementById(id);
+const fmt = (v,step)=> (step>=1? String(Math.round(v)) : String(+(+v).toPrecision(3)));
+const LAY = {margin:{l:60,r:20,t:40,b:50}, font:{size:13}, paper_bgcolor:"#fff", plot_bgcolor:"#fff", xaxis:{gridcolor:"#eceff4",zeroline:false}, yaxis:{gridcolor:"#eceff4",zeroline:false}};
+const CFG = {responsive:true, displaylogo:false};
+
+function mkSlider(host, spec, onchange){
+  const [k,lab,lo,hi,step,init]=spec;
+  const row=document.createElement("div"); row.className="row"; row.id="row_"+k;
+  row.innerHTML=`<label>${lab}</label><input type="range" id="s_${k}" min="${lo}" max="${hi}" step="${step}" value="${init}"><output id="o_${k}">${fmt(init,step)}</output>`;
+  host.appendChild(row);
+  const inp=row.querySelector("input");
+  inp.addEventListener("input",()=>{ V[k]=parseFloat(inp.value); row.querySelector("output").textContent=fmt(V[k],step); onchange(k); });
+}
+function setSlider(k,val){ const i=$("s_"+k); i.value=val; V[k]=parseFloat(i.value); $("o_"+k).textContent=fmt(V[k], [...CHAIN,...FAST].find(s=>s[0]==k)[4]); }
+
+function chainDirty(){ return !solved || CHAIN.some(s=>V[s[0]]!==solved[s[0]]); }
+function updatePending(){
+  const d=chainDirty(), el=$("pending");
+  el.textContent = d ? "Cambios pendientes: pulsa Solve" : "Sincronizado con G^r(E)";
+  el.className="pending "+(d?"dirty":"ok"); $("solve").classList.toggle("dirty",d);
+}
+function limitDependents(){
+  const n=Math.round(V.Nsite);
+  const m=$("s_mSite"); m.max=n; if(+m.value>n){ setSlider("mSite",n); }
+  const st=$("state"); st.max=2*n; if(+st.value>2*n){ st.value=2*n; $("stateOut").textContent=2*n; }
+}
+const bias = ()=>JSON.stringify({muL:V.muL,muR:V.muR,muT:V.muT,Temp:V.Temp});
+const call = (fn,...a)=> JSON.parse(py.globals.get(fn)(...a));
+const tick = ()=> new Promise(r=>setTimeout(r,20));
+
+async function solve(){
+  $("status").textContent="Resolviendo G^r(E)…"; await tick();
+  const p={}; CHAIN.forEach(s=>p[s[0]]=V[s[0]]);
+  const info=call("solve", JSON.stringify(p));
+  solved=p; transport=null; transportMeta=null;
+  $("status").textContent=`Listo (N=${info.N}, μ=${V.mu}, Δ=${V.Delta}, nE=${info.nE}, Emax=${info.Emax.toFixed(1)})`;
+  updatePending(); draw();
+}
+function ensureSolved(){ return !!solved; }
+
+let raf=0; const redraw=()=>{ cancelAnimationFrame(raf); raf=requestAnimationFrame(draw); };
+
+function draw(){
+  if(!ensureSolved()) return;
+  $("diag").textContent=""; $("diag").style.color="";
+  document.querySelector("main").classList.toggle("twin", view.startsWith("Transport"));
+  ["Tip","Left","Right"].forEach(l=>{});
+  const leadMu = {Tip:"muT",Left:"muL",Right:"muR"}[lead];
+  ["muL","muR","muT"].forEach(k=>$("row_"+k).classList.toggle("off", view.startsWith("Transport") && k===leadMu));
+  if(view==="Occupation"){
+    const r=call("occupation",bias()), d=r.diag;
+    $("diag").textContent=`${d.Status} | método: ${d.Method}`+(d.Condition?` | cond(R) = ${d.Condition.toExponential(2)}`:"");
+    $("diag").style.color = d.Status==="OK"?"#1f8540":"#bf5900";
+    const tr=[...pins.map(p=>({x:p.sites,y:p.occ,mode:"lines+markers",name:p.label})),
+              {x:r.sites,y:r.occ,mode:"lines+markers",name:pins.length?"Actual":"n_j",line:{width:3}}];
+    Plotly.react("plot",tr,{...LAY,title:`Ocupación (μ = ${V.mu}, Δ = ${V.Delta})`,
+      xaxis:{...LAY.xaxis,title:"Sitio j",dtick:1}, yaxis:{...LAY.yaxis,title:"n_j = ⟨c†_j c_j⟩",range:[0,1]}, showlegend:pins.length>0},CFG);
+  } else if(view==="LDOS"){
+    const n=Math.round(solved.Nsite);
+    let sites=$("ldosSites").value.split(/[,;\s]+/).map(Number).filter(s=>Number.isInteger(s)&&s>=1&&s<=n);
+    if(!sites.length) sites=[1];
+    const r=call("ldos",JSON.stringify([...new Set(sites)].sort((a,b)=>a-b)));
+    Plotly.react("plot",r.map(o=>({x:o.e,y:o.rho,mode:"lines",name:`Sitio ${o.site}`})),
+      {...LAY,title:`Densidad local de estados (Δ = ${solved.Delta})`,xaxis:{...LAY.xaxis,title:"Energía E",range:[-4.5,4.5]},yaxis:{...LAY.yaxis,title:"ρ_j(E)"}},CFG);
+  } else if(view==="Wavefunction"){
+    const r=call("wavefunction",+$("state").value);
+    Plotly.react("plot",[{x:r.sites,y:r.total,mode:"lines+markers",name:"Total |u|²+|v|²"},
+      {x:r.sites,y:r.electron,mode:"lines+markers",name:"Electrón |u|²",line:{dash:"dash"}},
+      {x:r.sites,y:r.hole,mode:"lines+markers",name:"Hueco |v|²",line:{dash:"dot"}}],
+      {...LAY,title:`Estado #${r.idx} (E = ${(+r.energy).toPrecision(4)}) · cadena aislada`,xaxis:{...LAY.xaxis,title:"Sitio j",dtick:1},yaxis:{...LAY.yaxis,title:"Densidad de probabilidad"}},CFG);
+  } else if(view==="Current Profile"){
+    const r=call("current_profile",bias());
+    if(!r.bonds.length){ Plotly.react("plot",[],{...LAY,title:"Se necesitan al menos 2 sitios"},CFG); return; }
+    Plotly.react("plot",[{x:r.bonds,y:r.I,mode:"lines+markers",fill:"tozeroy",name:"I"}],
+      {...LAY,title:`Perfil de corriente (Δ = ${solved.Delta}, tip en m = ${r.tip})`,xaxis:{...LAY.xaxis,title:"Enlace j (sitio j → j+1)",dtick:1},
+       yaxis:{...LAY.yaxis,title:"I_{j→j+1}"},shapes:[{type:"line",x0:r.tip-.5,x1:r.tip-.5,yref:"paper",y0:0,y1:1,line:{color:"red",dash:"dash",width:1}}]},CFG);
+  } else {
+    if(!transport){
+      const msg={...LAY,annotations:[{text:"Pulsa «Calcular I-V y conductancia»",showarrow:false,font:{size:15,color:"#888"}}],xaxis:{visible:false},yaxis:{visible:false}};
+      Plotly.react("plot",[],msg,CFG); Plotly.react("plot2",[],{...msg,annotations:[]},CFG); return;
+    }
+    const stale = transportMeta!==lead+"|"+bias();
+    const t=transport;
+    Plotly.react("plot",[{x:t.vmid,y:t.g,mode:"lines"}],{...LAY,title:`${t.lead}: conductancia (sitio ${t.site})${stale?" — desactualizado":""}`,
+      xaxis:{...LAY.xaxis,title:"Bias V"},yaxis:{...LAY.yaxis,title:"G (2e²/h)"}},CFG);
+    Plotly.react("plot2",[{x:t.v,y:t.i,mode:"lines"}],{...LAY,title:`${t.lead}: curva I-V`,xaxis:{...LAY.xaxis,title:"Bias V"},yaxis:{...LAY.yaxis,title:"Corriente I"}},CFG);
+  }
+}
+
+async function runTransport(){
+  if(!solved) return;
+  $("status").textContent=`Calculando transporte (${lead})…`; await tick();
+  transport=call("transport",lead,bias()); transportMeta=lead+"|"+bias();
+  $("status").textContent=`Transporte listo (${lead}).`; setView("Transport (I-V & G)");
+}
+function setView(v){ view=v; [...$("tabs").children].forEach(b=>b.classList.toggle("on",b.textContent===v)); draw(); window.dispatchEvent(new Event("resize")); }
+function applyPreset(name){
+  setSlider("Nsite",PRESETS[name][0]); limitDependents();
+  KEYS.forEach((k,i)=>setSlider(k,PRESETS[name][i])); solve();
+}
+
+// ---------- montaje ----------
+function build(){
+  CHAIN.forEach(s=>mkSlider($("chainSliders"),s,k=>{ if(k==="Nsite") limitDependents(); updatePending(); }));
+  FAST.forEach(s=>mkSlider($("fastSliders"),s,()=>redraw()));
+  VIEWS.forEach(v=>{ const b=document.createElement("button"); b.textContent=v; b.onclick=()=>setView(v); $("tabs").appendChild(b); });
+  Object.keys(PRESETS).forEach(n=>{ const b=document.createElement("button"); b.textContent=n; b.onclick=()=>applyPreset(n); $("presets").appendChild(b); });
+  ["Tip","Left","Right"].forEach(l=>{ const b=document.createElement("button"); b.textContent=l; b.className=l===lead?"on":"";
+    b.onclick=()=>{ lead=l; [...$("lead").children].forEach(x=>x.classList.toggle("on",x.textContent===l)); draw(); }; $("lead").appendChild(b); });
+  $("solve").onclick=solve; $("runTransport").onclick=runTransport;
+  $("pin").onclick=()=>{ const r=call("occupation",bias());
+    pins.push({sites:r.sites,occ:r.occ,label:`N=${solved.Nsite}, μ=${solved.mu}, Δ=${solved.Delta}, μL=${V.muL}, μR=${V.muR}, T=${V.Temp}`}); draw(); };
+  $("clear").onclick=()=>{ pins=[]; draw(); };
+  $("ldosSites").addEventListener("change",draw);
+  $("state").addEventListener("input",e=>{ $("stateOut").textContent=e.target.value; if(view==="Wavefunction") redraw(); });
+  setView("Occupation");
+}
+
+(async()=>{
+  build();
+  try{
+    py = await loadPyodide();
+    $("loadmsg").textContent="Cargando numpy y scipy…";
+    await py.loadPackage(["numpy","scipy"]);
+    for (const f of ["kitaev_chain.py","kitaev_api.py"]){
+      const src = await (await fetch(f)).text(); py.FS.writeFile(f,src);
+    }
+    py.runPython(`import sys; sys.path.insert(0,'.')\nfrom kitaev_api import *`);
+    $("loading").style.display="none";
+    await solve();
+  }catch(e){ $("loadmsg").textContent="Error al cargar: "+e; console.error(e); }
+})();
+</script>
+</body>
+</html>
