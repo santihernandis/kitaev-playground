@@ -237,6 +237,47 @@ def compute_transport(sys, lead="Tip", **opts):
             "iVals": i_vals, "vMid": v_grid[1:-1], "gVals": g_vals}
 
 
+def compute_conductance_parts(sys, lead="Tip", **opts):
+    """Split the conductance into scattering processes. All values in 2e^2/h.
+
+    With T^N_ab = Ga Gb |G_{a,b}|^2 (electron in, electron out) and
+    T^A_ab = Ga Gb |G_{a,N+b}|^2 (hole in, electron out), K = -df/dE:
+      local    G_aa = sum_{b!=a} T^N_ab  +  2 T^A_aa  +  sum_{b!=a} T^A_ab
+      nonlocal G_ab = dI_a/dV_b = T^A_ab(-V) - T^N_ab(V)
+    (both in e^2/h before the factor 1/2). `lead` is the one whose bias is swept.
+    """
+    p = {**sys["Params"], **opts}
+    n, temp, Vmax, nV = p["Nsite"], max(p["Temp"], 1e-12), p["Vmax"], int(p["nV"])
+    e_grid, dE, G = sys["eGrid"], sys["dE"], sys["GList"]
+    v = np.linspace(-Vmax, Vmax, nV)[1:-1]            # same points as "vMid"
+
+    def kernel(sign):                                  # -df/dE at E = sign*V
+        x = np.clip((e_grid[None, :] - sign * v[:, None]) / temp, -500.0, 500.0)
+        return 1.0 / (4.0 * temp * np.cosh(x / 2) ** 2)
+
+    kp, km = kernel(1), kernel(-1)
+    weights = np.full(len(e_grid), dE)
+    weights[[0, -1]] *= 0.5
+
+    def t_n(a, b):
+        return a["Gamma"] * b["Gamma"] * np.abs(G[:, a["site"] - 1, b["site"] - 1]) ** 2
+
+    def t_a(a, b):
+        return a["Gamma"] * b["Gamma"] * np.abs(G[:, a["site"] - 1, n + b["site"] - 1]) ** 2
+
+    leads = _leads(p)
+    me = leads[lead]
+    others = {k: l for k, l in leads.items() if k != lead}
+    normal = 0.5 * (kp @ (weights * sum(t_n(me, b) for b in others.values())))
+    andreev = 0.5 * ((kp + km) @ (weights * t_a(me, me)))
+    crossed = 0.5 * (kp @ (weights * sum(t_a(me, b) for b in others.values())))
+    nonlocal_ = [{"Lead": k, "Site": a["site"],
+                  "G": 0.5 * (km @ (weights * t_a(a, me)) - kp @ (weights * t_n(a, me)))}
+                 for k, a in others.items() if a["Gamma"] != 0]
+    return {"Lead": lead, "V": v, "Normal": normal, "Andreev": andreev,
+            "Crossed": crossed, "Nonlocal": nonlocal_}
+
+
 def compute_wavefunction(sys, state_idx=1):
     n = sys["Params"]["Nsite"]
     en = sys["Evals"][state_idx - 1]
