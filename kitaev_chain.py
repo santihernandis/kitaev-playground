@@ -242,9 +242,8 @@ def compute_conductance_parts(sys, lead="Tip", **opts):
 
     With T^N_ab = Ga Gb |G_{a,b}|^2 (electron in, electron out) and
     T^A_ab = Ga Gb |G_{a,N+b}|^2 (hole in, electron out), K = -df/dE:
-      local    G_aa = sum_{b!=a} T^N_ab  +  2 T^A_aa  +  sum_{b!=a} T^A_ab
-      nonlocal G_ab = dI_a/dV_b = T^A_ab(-V) - T^N_ab(V)
-    (both in e^2/h before the factor 1/2). `lead` is the one whose bias is swept.
+      G_aa = sum_{b!=a} T^N_ab  +  2 T^A_aa  +  sum_{b!=a} T^A_ab
+    (in e^2/h before the factor 1/2). `lead` is the one whose bias is swept.
     """
     p = {**sys["Params"], **opts}
     n, temp, Vmax, nV = p["Nsite"], max(p["Temp"], 1e-12), p["Vmax"], int(p["nV"])
@@ -271,11 +270,7 @@ def compute_conductance_parts(sys, lead="Tip", **opts):
     normal = 0.5 * (kp @ (weights * sum(t_n(me, b) for b in others.values())))
     andreev = 0.5 * ((kp + km) @ (weights * t_a(me, me)))
     crossed = 0.5 * (kp @ (weights * sum(t_a(me, b) for b in others.values())))
-    nonlocal_ = [{"Lead": k, "Site": a["site"],
-                  "G": 0.5 * (km @ (weights * t_a(a, me)) - kp @ (weights * t_n(a, me)))}
-                 for k, a in others.items() if a["Gamma"] != 0]
-    return {"Lead": lead, "V": v, "Normal": normal, "Andreev": andreev,
-            "Crossed": crossed, "Nonlocal": nonlocal_}
+    return {"Lead": lead, "V": v, "Normal": normal, "Andreev": andreev, "Crossed": crossed}
 
 
 def compute_wavefunction(sys, state_idx=1):

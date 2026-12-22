@@ -129,9 +129,6 @@
     <div data-views="Transport (I-V & G)">
       <div class="hint">Lead whose bias is swept</div>
       <div class="seg" id="lead"></div>
-      <div class="hint">Bottom panel</div>
-      <div class="seg" id="bottom"></div>
-      <div class="hint">Filled areas: processes that add up to the local conductance. Nonlocal: dI<sub>α</sub>/dV of the swept lead, positive when crossed Andreev wins over normal transmission.</div>
     </div>
   </div>
 </aside>
@@ -154,7 +151,7 @@ const KEYS = ["Nsite","tHop","mu","Delta","GammaL","GammaR","GammaT","mSite","mu
 const VIEWS = ["Occupation","LDOS","Wavefunction","Current Profile","Transport (I-V & G)"];
 const V = {}; [...CHAIN,...FAST].forEach(s=>V[s[0]]=s[5]);
 let ldosSel = new Set([1,5]);
-let solved = null, view = "Occupation", lead = "Tip", pins = [], transport = null, transportKey = null, trTimer = 0, solveId = 0, curMode = "Diagram", bottom = "I-V", py = null;
+let solved = null, view = "Occupation", lead = "Tip", pins = [], transport = null, transportKey = null, trTimer = 0, solveId = 0, curMode = "Diagram", py = null;
 const $ = id => document.getElementById(id);
 const fmt = (v,step)=> (step>=1? String(Math.round(v)) : String(+(+v).toPrecision(3)));
 const LAY = {margin:{l:60,r:20,t:40,b:50}, font:{size:13}, paper_bgcolor:"#fff", plot_bgcolor:"#fff", xaxis:{gridcolor:"#eceff4",zeroline:false}, yaxis:{gridcolor:"#eceff4",zeroline:false}};
@@ -248,14 +245,7 @@ function draw(){
       {x:t.vmid,y:t.g,name:"Total",mode:"lines",line:{color:"#14233c",width:1.6}}],
       {...LAY,title:{text:`${t.lead}: conductance (site ${t.site})${stale?" — outdated":""}`,y:1,yref:"container",yanchor:"top",pad:{t:10}},showlegend:true,legend:{orientation:"h",x:0,y:1.02,yanchor:"bottom"},margin:{l:60,r:20,t:72,b:40},
       xaxis:{...LAY.xaxis,title:"Bias <i>V</i>"},yaxis:{...LAY.yaxis,title:"G (2e²/h)"}},CFG);
-    if(bottom==="I-V"){
-      Plotly.react("plot2",[{x:t.v,y:t.i,mode:"lines",name:"I"}],{...LAY,title:`${t.lead}: I-V curve`,showlegend:false,
-        xaxis:{...LAY.xaxis,title:"Bias <i>V</i>"},yaxis:{...LAY.yaxis,title:"Current <i>I</i>"}},CFG);
-    } else {
-      Plotly.react("plot2",t.nonlocal.map(o=>({x:t.vmid,y:o.g,mode:"lines",name:`Measured at ${o.name} (site ${o.site})`})),
-        {...LAY,title:{text:`Nonlocal conductance, bias on ${t.lead}${stale?" — outdated":""}`,y:1,yref:"container",yanchor:"top",pad:{t:10}},showlegend:true,legend:{orientation:"h",x:0,y:1.02,yanchor:"bottom"},margin:{l:60,r:20,t:72,b:40},
-        xaxis:{...LAY.xaxis,title:`Bias <i>V</i> on ${t.lead}`},yaxis:{...LAY.yaxis,title:"dI<sub>α</sub>/dV (2e²/h)",zeroline:true,exponentformat:"e"}},CFG);
-    }
+    Plotly.react("plot2",[{x:t.v,y:t.i,mode:"lines"}],{...LAY,title:`${t.lead}: I-V curve`,xaxis:{...LAY.xaxis,title:"Bias <i>V</i>"},yaxis:{...LAY.yaxis,title:"Current <i>I</i>"}},CFG);
   }
 }
 
@@ -370,8 +360,6 @@ function build(){
   $("mClose").onclick=closeModal;
   $("modal").addEventListener("click",e=>{ if(e.target===$("modal")) closeModal(); });
   addEventListener("keydown",e=>{ if(e.key==="Escape" && $("modal").classList.contains("open")) closeModal(); });
-  ["I-V","Nonlocal G"].forEach(m=>{ const btn=document.createElement("button"); btn.textContent=m; btn.className=m===bottom?"on":"";
-    btn.onclick=()=>{ bottom=m; [...$("bottom").children].forEach(x=>x.classList.toggle("on",x.textContent===m)); draw(); }; $("bottom").appendChild(btn); });
   $("solve").onclick=solve;
   $("pin").onclick=()=>{ const r=call("occupation",bias());
     pins.push({sites:r.sites,occ:r.occ,label:`N=${solved.Nsite}, μ=${solved.mu}, Δ=${solved.Delta}, μL=${V.muL}, μR=${V.muR}, T=${V.Temp}`}); draw(); };

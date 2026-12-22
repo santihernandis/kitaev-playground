@@ -100,6 +100,4 @@ def transport(lead, bias_json):
     d = kc.compute_conductance_parts(_sys, lead, **_bias(json.loads(bias_json)))
     return _out({"lead": r["Lead"], "site": r["Site"], "v": r["vGrid"], "i": r["iVals"],
                  "vmid": r["vMid"], "g": np.pi * r["gVals"],
-                 "normal": d["Normal"], "andreev": d["Andreev"], "crossed": d["Crossed"],
-                 "nonlocal": [{"name": x["Lead"], "site": x["Site"], "g": x["G"]}
-                              for x in d["Nonlocal"]]})
+                 "normal": d["Normal"], "andreev": d["Andreev"], "crossed": d["Crossed"]})
