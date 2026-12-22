@@ -90,6 +90,11 @@ def current_profile(bias_json):
                            for l in r["LeadCurrents"]]})
 
 
+def current_integrand(kind, key, bias_json):
+    r = kc.compute_current_integrand(_sys, kind, key, **_bias(json.loads(bias_json)))
+    return _out({"e": r["E"], "j": r["Integrand"], "I": r["Current"]})
+
+
 def transport(lead, bias_json):
     r = kc.compute_transport(_sys, lead, **_bias(json.loads(bias_json)))
     return _out({"lead": r["Lead"], "site": r["Site"], "v": r["vGrid"], "i": r["iVals"],

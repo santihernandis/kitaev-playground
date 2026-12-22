@@ -260,17 +260,17 @@ def _lead_columns_weights(sys, p, e_grid):
     return cols, np.array(weights)          # (6,), (6, nE)
 
 
-def compute_current_profile(sys, **opts):
-    p = {**sys["Params"], **opts}
+def _current_integrands(sys, p):
+    """Energy integrands of every current: I = Int dE j(E).
+
+    Returns (bond (nE, n-1), cooper (nE, n), [(lead name, site, (nE,))]).
+    """
     n, t = p["Nsite"], p["tHop"]
-    if n < 2:
-        return {"Params": p, "Bonds": np.array([]), "BondCurrents": np.array([]),
-                "CooperIn": np.array([]), "LeadCurrents": []}
-    e_grid, dE, G = sys["eGrid"], sys["dE"], sys["GList"]
+    e_grid, G = sys["eGrid"], sys["GList"]
     cols, w = _lead_columns_weights(sys, p, e_grid)
     gc = G[:, :n, :][:, :, cols]                      # (nE, n, 6)
     prod = gc[:, 1:, :] * np.conj(gc[:, :-1, :])      # (nE, n-1, 6)
-    im_m = np.einsum("kc,kjc->kj", w.T, prod).imag    # (nE, n-1)
+    bond = (t / np.pi) * np.einsum("kc,kjc->kj", w.T, prod).imag
 
     # Cooper-pair current from the substrate INTO site j:
     #   2 Im sum_k D_jk <c_k^+ -> hole, c_j>, with D_{j,j+1} = Delta = -D_{j+1,j}
@@ -291,12 +291,37 @@ def compute_current_profile(sys, **opts):
             continue
         rho = -G[:, j, j].imag / np.pi
         less = (w.T * np.abs(G[:, j, cols]) ** 2).sum(axis=1)
-        val = gam * _trapz(rho * fermi_dirac(e_grid, lead["mu"], p["Temp"]) - less / (2 * np.pi), dE)
-        leads.append({"Lead": name, "Site": j + 1, "Current": val})
+        dens = gam * (rho * fermi_dirac(e_grid, lead["mu"], p["Temp"]) - less / (2 * np.pi))
+        leads.append((name, j + 1, dens))
+    return bond, cooper, leads
 
+
+def compute_current_profile(sys, **opts):
+    p = {**sys["Params"], **opts}
+    n = p["Nsite"]
+    if n < 2:
+        return {"Params": p, "Bonds": np.array([]), "BondCurrents": np.array([]),
+                "CooperIn": np.array([]), "LeadCurrents": []}
+    dE = sys["dE"]
+    bond, cooper, leads = _current_integrands(sys, p)
     return {"Params": p, "Bonds": np.arange(1, n),
-            "BondCurrents": (t / np.pi) * _trapz(im_m, dE),
-            "CooperIn": _trapz(cooper, dE), "LeadCurrents": leads}
+            "BondCurrents": _trapz(bond, dE), "CooperIn": _trapz(cooper, dE),
+            "LeadCurrents": [{"Lead": name, "Site": site, "Current": _trapz(dens, dE)}
+                             for name, site, dens in leads]}
+
+
+def compute_current_integrand(sys, kind, key, **opts):
+    """Integrand of one current. kind: "bond" (key = j), "sc" (key = site j)
+    or "lead" (key = "Left", "Right" or "Tip")."""
+    p = {**sys["Params"], **opts}
+    bond, cooper, leads = _current_integrands(sys, p)
+    if kind == "bond":
+        dens = bond[:, int(key) - 1]
+    elif kind == "sc":
+        dens = cooper[:, int(key) - 1]
+    else:
+        dens = next(d for name, _, d in leads if name == key)
+    return {"E": sys["eGrid"], "Integrand": dens, "Current": _trapz(dens, sys["dE"])}
 
 
 # ---- Occupation: closed form (digamma / logarithm) ------------------------
