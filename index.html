@@ -48,6 +48,8 @@
   #loops h2 { font-size:15px; font-weight:500; text-align:center; margin:0 0 12px; }
   #loops .legend { display:flex; justify-content:center; gap:18px; flex-wrap:wrap; font-size:12px; color:var(--mut); margin-top:12px; }
   #loops .legend i { display:inline-block; width:14px; height:4px; border-radius:2px; vertical-align:middle; margin-right:6px; }
+  #loops .arr { cursor:pointer; } #loops .arr:hover { opacity:.65; }
+  #tip { display:none; position:fixed; z-index:5; pointer-events:none; background:#14233c; color:#fff; font-size:13px; padding:6px 9px; border-radius:7px; white-space:nowrap; font-variant-numeric:tabular-nums; }
   .diagram #plot { display:none; } .diagram #loops { display:block; }
   #plot2 { display:none; } .twin #plot2 { display:block; }
   input[type=text], select { width:100%; font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:8px; }
@@ -67,6 +69,7 @@
 </head>
 <body>
 <div id="loading"><div id="loadmsg">Loading numerical engine (first visit takes ~10 s)…</div><div class="bar"><i></i></div></div>
+<div id="tip"></div>
 <div class="app">
 <aside>
   <header class="brand">
@@ -245,7 +248,8 @@ function drawLoops(r){
     const w=Math.pow(Math.abs(val)/max,0.35), lw=1.5+7*w, hl=8+10*w, hw=6+10*w;
     if(val<0){ [x1,y1,x2,y2]=[x2,y2,x1,y1]; }
     const len=Math.hypot(x2-x1,y2-y1), ux=(x2-x1)/len, uy=(y2-y1)/len, bx=x2-ux*hl, by=y2-uy*hl;
-    return `<g fill="${color}"><title>${label} = ${val.toExponential(3)}</title>`+
+    return `<g class="arr" fill="${color}" data-tip="${label} = ${val.toExponential(3)}">`+
+      `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="transparent" stroke-width="22" pointer-events="stroke"/>`+
       `<line x1="${x1}" y1="${y1}" x2="${bx+ux}" y2="${by+uy}" stroke="${color}" stroke-width="${lw}"/>`+
       `<polygon points="${x2},${y2} ${bx-uy*hw},${by+ux*hw} ${bx+uy*hw},${by-ux*hw}"/></g>`;
   };
@@ -282,7 +286,7 @@ function showOptions(){
   document.querySelectorAll("[data-views]").forEach(el=>el.classList.toggle("hide",!el.dataset.views.split(",").includes(view)));
   $("optsTitle").textContent=view.replace(" (I-V & G)","")+" options";
 }
-function setView(v){ view=v; [...$("tabs").children].forEach(b=>b.classList.toggle("on",b.textContent===v)); showOptions(); draw(); window.dispatchEvent(new Event("resize")); }
+function setView(v){ $("tip").style.display="none"; view=v; [...$("tabs").children].forEach(b=>b.classList.toggle("on",b.textContent===v)); showOptions(); draw(); window.dispatchEvent(new Event("resize")); }
 function applyPreset(name){
   setSlider("Nsite",PRESETS[name][0]); limitDependents();
   KEYS.forEach((k,i)=>setSlider(k,PRESETS[name][i])); solve();
@@ -298,6 +302,14 @@ function build(){
     b.onclick=()=>{ lead=l; [...$("lead").children].forEach(x=>x.classList.toggle("on",x.textContent===l)); draw(); }; $("lead").appendChild(b); });
   ["Diagram","Plot"].forEach(m=>{ const b=document.createElement("button"); b.textContent=m; b.className=m===curMode?"on":"";
     b.onclick=()=>{ curMode=m; [...$("curMode").children].forEach(x=>x.classList.toggle("on",x.textContent===m)); draw(); window.dispatchEvent(new Event("resize")); }; $("curMode").appendChild(b); });
+  // arrow tooltip (mouse hover or tap)
+  const showTip=e=>{ const a=e.target.closest(".arr"), t=$("tip");
+    if(!a){ t.style.display="none"; return; }
+    t.textContent=a.dataset.tip; t.style.display="block";
+    t.style.left=Math.max(4,Math.min(e.clientX+14,innerWidth-t.offsetWidth-4))+"px"; t.style.top=(e.clientY-36)+"px"; };
+  ["pointermove","pointerdown"].forEach(n=>$("loops").addEventListener(n,showTip));
+  $("loops").addEventListener("pointerleave",e=>{ if(e.pointerType==="mouse") $("tip").style.display="none"; });
+  addEventListener("scroll",()=>$("tip").style.display="none",true);
   $("solve").onclick=solve;
   $("pin").onclick=()=>{ const r=call("occupation",bias());
     pins.push({sites:r.sites,occ:r.occ,label:`N=${solved.Nsite}, μ=${solved.mu}, Δ=${solved.Delta}, μL=${V.muL}, μR=${V.muR}, T=${V.Temp}`}); draw(); };
