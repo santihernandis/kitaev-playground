@@ -84,7 +84,10 @@ def wavefunction(idx):
 
 def current_profile(bias_json):
     r = kc.compute_current_profile(_sys, **_bias(json.loads(bias_json)))
-    return _out({"bonds": r["Bonds"], "I": r["BondCurrents"], "tip": r["Params"]["mSite"]})
+    return _out({"bonds": r["Bonds"], "I": r["BondCurrents"], "tip": r["Params"]["mSite"],
+                 "sc": r["CooperIn"],
+                 "leads": [{"name": l["Lead"], "site": l["Site"], "I": l["Current"]}
+                           for l in r["LeadCurrents"]]})
 
 
 def transport(lead, bias_json):

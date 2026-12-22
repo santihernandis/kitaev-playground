@@ -264,14 +264,39 @@ def compute_current_profile(sys, **opts):
     p = {**sys["Params"], **opts}
     n, t = p["Nsite"], p["tHop"]
     if n < 2:
-        return {"Params": p, "Bonds": np.array([]), "BondCurrents": np.array([])}
+        return {"Params": p, "Bonds": np.array([]), "BondCurrents": np.array([]),
+                "CooperIn": np.array([]), "LeadCurrents": []}
     e_grid, dE, G = sys["eGrid"], sys["dE"], sys["GList"]
     cols, w = _lead_columns_weights(sys, p, e_grid)
     gc = G[:, :n, :][:, :, cols]                      # (nE, n, 6)
     prod = gc[:, 1:, :] * np.conj(gc[:, :-1, :])      # (nE, n-1, 6)
     im_m = np.einsum("kc,kjc->kj", w.T, prod).imag    # (nE, n-1)
+
+    # Cooper-pair current from the substrate INTO site j:
+    #   2 Im sum_k D_jk <c_k^+ -> hole, c_j>, with D_{j,j+1} = Delta = -D_{j+1,j}
+    hole = G[:, n:, :][:, :, cols]                    # (nE, n, 6)
+    elec = np.conj(gc)
+    up = np.einsum("kc,kjc->kj", w.T, hole[:, 1:, :] * elec[:, :-1, :]).imag
+    down = np.einsum("kc,kjc->kj", w.T, hole[:, :-1, :] * elec[:, 1:, :]).imag
+    cooper = np.zeros((len(e_grid), n))
+    cooper[:, :-1] += up                              # neighbour k = j+1
+    cooper[:, 1:] -= down                             # neighbour k = j-1
+    cooper *= p["Delta"] / np.pi
+
+    # Current from each lead INTO its site
+    leads = []
+    for name, lead in _leads(p).items():
+        j, gam = lead["site"] - 1, lead["Gamma"]
+        if gam == 0:
+            continue
+        rho = -G[:, j, j].imag / np.pi
+        less = (w.T * np.abs(G[:, j, cols]) ** 2).sum(axis=1)
+        val = gam * _trapz(rho * fermi_dirac(e_grid, lead["mu"], p["Temp"]) - less / (2 * np.pi), dE)
+        leads.append({"Lead": name, "Site": j + 1, "Current": val})
+
     return {"Params": p, "Bonds": np.arange(1, n),
-            "BondCurrents": (t / np.pi) * _trapz(im_m, dE)}
+            "BondCurrents": (t / np.pi) * _trapz(im_m, dE),
+            "CooperIn": _trapz(cooper, dE), "LeadCurrents": leads}
 
 
 # ---- Occupation: closed form (digamma / logarithm) ------------------------

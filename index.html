@@ -43,6 +43,12 @@
   #plot, #plot2 { width:100%; background:#fff; border:1px solid var(--line); border-radius:14px; box-shadow:0 2px 12px rgba(20,35,60,.05); overflow:hidden; }
   #plot { height:calc(100vh - 150px); min-height:380px; }
   .twin #plot, .twin #plot2 { height:calc((100vh - 160px)/2); min-height:260px; margin-bottom:8px; }
+  #loops { display:none; background:#fff; border:1px solid var(--line); border-radius:14px; box-shadow:0 2px 12px rgba(20,35,60,.05); overflow-x:auto; padding:18px 14px; }
+  #loops svg { display:block; width:100%; height:auto; margin:0 auto; }
+  #loops h2 { font-size:15px; font-weight:500; text-align:center; margin:0 0 12px; }
+  #loops .legend { display:flex; justify-content:center; gap:18px; flex-wrap:wrap; font-size:12px; color:var(--mut); margin-top:12px; }
+  #loops .legend i { display:inline-block; width:14px; height:4px; border-radius:2px; vertical-align:middle; margin-right:6px; }
+  .diagram #plot { display:none; } .diagram #loops { display:block; }
   #plot2 { display:none; } .twin #plot2 { display:block; }
   input[type=text], select { width:100%; font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:8px; }
   .panelopts { border-top:1px solid var(--line); margin-top:14px; }
@@ -88,6 +94,11 @@
       <div class="btns"><button id="pin">+ Pin current curve</button><button id="clear">Clear pins</button></div>
     </div>
 
+    <div data-views="Current Profile">
+      <div class="hint">Visualization</div>
+      <div class="seg" id="curMode"></div>
+    </div>
+
     <div data-views="LDOS">
       <div class="hint">Sites to plot</div>
       <div class="chips" id="ldosChips"></div>
@@ -108,7 +119,7 @@
 <main>
   <div class="tabs" id="tabs"></div>
   <div class="diag" id="diag"></div>
-  <div id="plot"></div><div id="plot2"></div>
+  <div id="plot"></div><div id="plot2"></div><div id="loops"></div>
 </main>
 </div>
 
@@ -124,7 +135,7 @@ const KEYS = ["Nsite","tHop","mu","Delta","GammaL","GammaR","GammaT","mSite","mu
 const VIEWS = ["Occupation","LDOS","Wavefunction","Current Profile","Transport (I-V & G)"];
 const V = {}; [...CHAIN,...FAST].forEach(s=>V[s[0]]=s[5]);
 let ldosSel = new Set([1,5]);
-let solved = null, view = "Occupation", lead = "Tip", pins = [], transport = null, transportKey = null, trTimer = 0, solveId = 0, py = null;
+let solved = null, view = "Occupation", lead = "Tip", pins = [], transport = null, transportKey = null, trTimer = 0, solveId = 0, curMode = "Diagram", py = null;
 const $ = id => document.getElementById(id);
 const fmt = (v,step)=> (step>=1? String(Math.round(v)) : String(+(+v).toPrecision(3)));
 const LAY = {margin:{l:60,r:20,t:40,b:50}, font:{size:13}, paper_bgcolor:"#fff", plot_bgcolor:"#fff", xaxis:{gridcolor:"#eceff4",zeroline:false}, yaxis:{gridcolor:"#eceff4",zeroline:false}};
@@ -172,6 +183,7 @@ function draw(){
   if(!ensureSolved()) return;
   $("diag").textContent=""; $("diag").style.color="";
   document.querySelector("main").classList.toggle("twin", view.startsWith("Transport"));
+  document.querySelector("main").classList.toggle("diagram", view==="Current Profile" && curMode==="Diagram");
   ["Tip","Left","Right"].forEach(l=>{});
   const leadMu = {Tip:"muT",Left:"muL",Right:"muR"}[lead];
   ["muL","muR","muT"].forEach(k=>$("row_"+k).classList.toggle("off", view.startsWith("Transport") && k===leadMu));
@@ -197,6 +209,7 @@ function draw(){
       {...LAY,title:`State #${r.idx} (E = ${(+r.energy).toPrecision(4)}) · isolated chain`,xaxis:{...LAY.xaxis,title:"Site index <i>j</i>",dtick:1},yaxis:{...LAY.yaxis,title:"Probability density"}},CFG);
   } else if(view==="Current Profile"){
     const r=call("current_profile",bias());
+    if(curMode==="Diagram"){ drawLoops(r); return; }
     if(!r.bonds.length){ Plotly.react("plot",[],{...LAY,title:"At least 2 sites are needed"},CFG); return; }
     Plotly.react("plot",[{x:r.bonds,y:r.I,mode:"lines+markers",fill:"tozeroy",name:"I"}],
       {...LAY,title:`Spatial current profile (<i>Δ</i> = ${solved.Delta}, tip at <i>m</i> = ${r.tip})`,xaxis:{...LAY.xaxis,title:"Bond <i>j</i> (site <i>j</i> → <i>j</i>+1)",dtick:1},
@@ -215,6 +228,41 @@ function draw(){
       xaxis:{...LAY.xaxis,title:"Bias <i>V</i>"},yaxis:{...LAY.yaxis,title:"G (2e²/h)"}},CFG);
     Plotly.react("plot2",[{x:t.v,y:t.i,mode:"lines"}],{...LAY,title:`${t.lead}: I-V curve`,xaxis:{...LAY.xaxis,title:"Bias <i>V</i>"},yaxis:{...LAY.yaxis,title:"Current <i>I</i>"}},CFG);
   }
+}
+
+// Current loops: hopping (bonds), Cooper-pair (substrate) and lead currents.
+// Sign conventions: bond > 0 flows j -> j+1; substrate / lead > 0 flows INTO the site.
+function drawLoops(r){
+  const host=$("loops"), I=r.I, n=I.length+1;
+  if(!I.length){ host.innerHTML="<h2>At least 2 sites are needed</h2>"; return; }
+  const sc=r.sc, leads=r.leads;
+  let max=Math.max(...[...I,...sc,...leads.map(l=>l.I)].map(Math.abs));
+  const idle=max<1e-5; if(idle) max=Infinity;   // equilibrium: draw no arrows
+  const DX=80, PAD=80, W=2*PAD+(n-1)*DX, Y=70, YS=195, R=18, H=YS+62;
+  const x=j=>PAD+(j-1)*DX;
+  const arrow=(x1,y1,x2,y2,val,color,label)=>{
+    if(idle || Math.abs(val)<1e-5*max) return "";
+    const w=Math.pow(Math.abs(val)/max,0.35), lw=1.5+7*w, hl=8+10*w, hw=6+10*w;
+    if(val<0){ [x1,y1,x2,y2]=[x2,y2,x1,y1]; }
+    const len=Math.hypot(x2-x1,y2-y1), ux=(x2-x1)/len, uy=(y2-y1)/len, bx=x2-ux*hl, by=y2-uy*hl;
+    return `<g fill="${color}"><title>${label} = ${val.toExponential(3)}</title>`+
+      `<line x1="${x1}" y1="${y1}" x2="${bx+ux}" y2="${by+uy}" stroke="${color}" stroke-width="${lw}"/>`+
+      `<polygon points="${x2},${y2} ${bx-uy*hw},${by+ux*hw} ${bx+uy*hw},${by-ux*hw}"/></g>`;
+  };
+  let g=`<rect x="${x(1)-48}" y="${YS}" width="${x(n)-x(1)+96}" height="40" fill="#e0ebf7" stroke="#b9c3d0"/>`+
+    `<text x="${W/2}" y="${YS+25}" text-anchor="middle" font-size="15" font-weight="700" fill="#334d73">Superconducting Substrate</text>`;
+  I.forEach((v,k)=>g+=arrow(x(k+1)+R+2,Y,x(k+2)-R-2,Y,v,"#d13826",`I ${k+1}→${k+2}`));
+  sc.forEach((v,k)=>g+=arrow(x(k+1),YS,x(k+1),Y+R+2,v,"#266bc7",`Substrate → site ${k+1}`));
+  leads.forEach(l=>{
+    const cx=x(l.site), end=l.site===1&&l.name!=="Tip", right=l.site===n&&l.name!=="Tip";
+    const [sx,sy,ex,ey]= end ? [cx-PAD+6,Y,cx-R-2,Y] : right ? [cx+PAD-6,Y,cx+R+2,Y] : [cx,8,cx,Y-R-2];
+    g+=arrow(sx,sy,ex,ey,l.I,"#26994d",`${l.name} lead → site ${l.site}`);
+    if(l.name==="Tip") g+=`<text x="${cx+12}" y="18" font-size="12" fill="#26994d">Tip</text>`;
+  });
+  for(let j=1;j<=n;j++) g+=`<circle cx="${x(j)}" cy="${Y}" r="${R}" fill="#2e2e38"/><text x="${x(j)}" y="${Y+5}" text-anchor="middle" font-size="14" font-weight="700" fill="#fff">${j}</text>`;
+  host.innerHTML=`<h2>Current loops (N = ${n}, t = ${solved.tHop}, μ = ${solved.mu}, Δ = ${solved.Delta}, μ<sub>L</sub> = ${V.muL}, μ<sub>R</sub> = ${V.muR}, μ<sub>T</sub> = ${V.muT})</h2>`+
+    `<svg viewBox="0 0 ${W} ${H-20}" style="min-width:${Math.min(W,n*44)}px;max-width:${W*1.4}px" xmlns="http://www.w3.org/2000/svg">${g}</svg>`+
+    `<div class="legend"><span><i style="background:#26994d"></i>Lead current</span><span><i style="background:#d13826"></i>Hopping current</span><span><i style="background:#266bc7"></i>Cooper-pair current</span><span>${idle?"No net current: apply a bias (μ<sub>L</sub>, μ<sub>R</sub> or μ<sub>T</sub>)":"Hover an arrow for its value"}</span></div>`;
 }
 
 function buildChips(){
@@ -248,6 +296,8 @@ function build(){
   Object.keys(PRESETS).forEach(n=>{ const b=document.createElement("button"); b.textContent=n; b.onclick=()=>applyPreset(n); $("presets").appendChild(b); });
   ["Tip","Left","Right"].forEach(l=>{ const b=document.createElement("button"); b.textContent=l; b.className=l===lead?"on":"";
     b.onclick=()=>{ lead=l; [...$("lead").children].forEach(x=>x.classList.toggle("on",x.textContent===l)); draw(); }; $("lead").appendChild(b); });
+  ["Diagram","Plot"].forEach(m=>{ const b=document.createElement("button"); b.textContent=m; b.className=m===curMode?"on":"";
+    b.onclick=()=>{ curMode=m; [...$("curMode").children].forEach(x=>x.classList.toggle("on",x.textContent===m)); draw(); window.dispatchEvent(new Event("resize")); }; $("curMode").appendChild(b); });
   $("solve").onclick=solve;
   $("pin").onclick=()=>{ const r=call("occupation",bias());
     pins.push({sites:r.sites,occ:r.occ,label:`N=${solved.Nsite}, μ=${solved.mu}, Δ=${solved.Delta}, μL=${V.muL}, μR=${V.muR}, T=${V.Temp}`}); draw(); };
