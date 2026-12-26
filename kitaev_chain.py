@@ -293,6 +293,26 @@ def compute_spectrum(sys, sweep="mu", npts=301):
     return {"Sweep": sweep, "X": x, "E": E, "Current": p[sweep], "Params": p}
 
 
+def _pole_data(lam):
+    """Energies, widths 2|Im E| and lifetimes 1/width (hbar = 1) of the poles."""
+    width = 2 * np.abs(lam.imag)
+    life = np.divide(1.0, width, out=np.full(width.shape, np.inf), where=width > 1e-12)
+    return {"Re": lam.real, "Im": lam.imag, "Width": width, "Lifetime": life}
+
+
+def compute_poles(sys):
+    """Poles of G^r: complex eigenvalues of H_eff = K + Sigma."""
+    return _pole_data(sys["Lam"])
+
+
+def compute_pole_sweep(sys, gammas):
+    """Poles for every GammaL = GammaR in gammas, arrays of shape (len(gammas), 2N)."""
+    p = sys["Params"]
+    K = kitaev_hamiltonian(p)
+    heffs = np.array([K + self_energy_matrix(p, GammaL=g, GammaR=g) for g in gammas])
+    return {"Gamma": np.asarray(gammas), **_pole_data(np.linalg.eigvals(heffs))}
+
+
 def _lead_columns_weights(sys, p, e_grid):
     """Columns of G^r attached to the leads and their weights Gamma * f(E)."""
     n, temp = p["Nsite"], p["Temp"]

@@ -89,6 +89,17 @@ def spectrum(sweep):
                  "at": int(np.searchsorted(r["X"], r["Current"])), "tHop": r["Params"]["tHop"]})
 
 
+def poles():
+    r = kc.compute_poles(_sys)
+    return _out({"re": r["Re"], "im": r["Im"], "width": r["Width"], "life": r["Lifetime"]})
+
+
+def pole_sweep():
+    r = kc.compute_pole_sweep(_sys, np.linspace(0, 2, 401))
+    return _out({"gamma": r["Gamma"], "re": r["Re"], "im": r["Im"],
+                 "width": r["Width"], "life": r["Lifetime"]})
+
+
 def current_profile(bias_json):
     r = kc.compute_current_profile(_sys, **_bias(json.loads(bias_json)))
     return _out({"bonds": r["Bonds"], "I": r["BondCurrents"], "tip": r["Params"]["mSite"],

@@ -131,6 +131,11 @@
       <div class="seg" id="sweep"></div>
     </div>
 
+    <div data-views="Poles">
+      <div class="hint">Show</div>
+      <div class="seg" id="poleMode"></div>
+    </div>
+
     <div data-views="Transport (I-V & G)">
       <div class="hint">Lead whose bias is swept</div>
       <div class="seg" id="lead"></div>
@@ -153,10 +158,10 @@ const FAST = [["muL","μ<sub>L</sub>",-10,10,0.1,0],["muR","μ<sub>R</sub>",-10,
 const PRESETS = { // Nsite tHop mu Delta GL GR GT mSite muL muR muT Temp
   Majorana:[10,1,0,1,.5,.5,0,1,0,0,0,.01], Normal:[10,1,0,0,.5,.5,0,1,0,0,0,.01], Biased:[10,1,0,.5,.5,.5,.01,2,.8,-.8,0,.02]};
 const KEYS = ["Nsite","tHop","mu","Delta","GammaL","GammaR","GammaT","mSite","muL","muR","muT","Temp"];
-const VIEWS = ["Occupation","LDOS","Wavefunction","Spectrum","Current Profile","Transport (I-V & G)"];
+const VIEWS = ["Occupation","LDOS","Wavefunction","Spectrum","Current Profile","Transport (I-V & G)","Poles"];
 const V = {}; [...CHAIN,...FAST].forEach(s=>V[s[0]]=s[5]);
 let ldosSel = new Set([1,5]);
-let solved = null, view = "Occupation", lead = "Tip", pins = [], transport = null, transportKey = null, trTimer = 0, solveId = 0, curMode = "Diagram", sweep = "mu", py = null;
+let solved = null, view = "Occupation", lead = "Tip", pins = [], transport = null, transportKey = null, trTimer = 0, solveId = 0, curMode = "Diagram", sweep = "mu", poleMode = "Solved chain", py = null;
 const $ = id => document.getElementById(id);
 const fmt = (v,step)=> (step>=1? String(Math.round(v)) : String(+(+v).toPrecision(3)));
 const LAY = {margin:{l:60,r:20,t:40,b:50}, font:{size:13}, paper_bgcolor:"#fff", plot_bgcolor:"#fff", xaxis:{gridcolor:"#eceff4",zeroline:false}, yaxis:{gridcolor:"#eceff4",zeroline:false}};
@@ -208,7 +213,9 @@ function draw(){
   ["Tip","Left","Right"].forEach(l=>{});
   const leadMu = {Tip:"muT",Left:"muL",Right:"muR"}[lead];
   ["muL","muR","muT"].forEach(k=>$("row_"+k).classList.toggle("off", view.startsWith("Transport") && k===leadMu));
-  if(view==="Occupation"){
+  if(view==="Poles"){
+    drawPoles();
+  } else if(view==="Occupation"){
     const r=call("occupation",bias()), d=r.diag;
     $("diag").textContent=`${d.Status} | method: ${d.Method}`+(d.Condition?` | cond(R) = ${d.Condition.toExponential(2)}`:"");
     $("diag").style.color = d.Status==="OK"?"#1f8540":"#bf5900";
@@ -271,6 +278,30 @@ function drawSpectrum(){
     {...LAY,title:{text:`Spectrum of the isolated chain (${other}) · lowest |E| = ${Math.abs(r.levels[r.low[1]][r.at]).toPrecision(3)}`,y:1,yref:"container",yanchor:"top",pad:{t:10}},
      margin:{l:60,r:20,t:80,b:50},showlegend:true,legend:{orientation:"h",x:0,y:1.06,yanchor:"bottom"},shapes,annotations:notes,
      xaxis:{...LAY.xaxis,title:sym},yaxis:{...LAY.yaxis,title:"Energy <i>E<sub>n</sub></i>"}},CFG);
+}
+
+// Poles of G^r in the complex plane, for the solved chain or along a sweep of GammaL = GammaR
+function drawPoles(){
+  const sweep = poleMode!=="Solved chain";
+  const hover="E = %{x:.4f} %{customdata[0]}<br>Width = %{customdata[1]}<br>Lifetime = %{customdata[2]}<extra></extra>";
+  const info=(im,w,t)=>[`${im>0?"+":"−"} ${Math.abs(im).toPrecision(3)}i`, w.toPrecision(3), t===null?"∞":t.toPrecision(3)];
+  const tr=[];
+  if(sweep){
+    const s=call("pole_sweep"), x=[], y=[], color=[], data=[];
+    s.gamma.forEach((g,k)=>s.re[k].forEach((re,m)=>{ x.push(re); y.push(s.im[k][m]); color.push(g);
+      data.push([...info(s.im[k][m],s.width[k][m],s.life[k][m]), g.toFixed(3)]); }));
+    tr.push({x,y,customdata:data,type:"scattergl",mode:"markers",hovertemplate:"Γ = %{customdata[3]}<br>"+hover,
+      marker:{size:4,color,colorscale:"Viridis",cmin:0,cmax:2,colorbar:{title:{text:"Γ<sub>L</sub> = Γ<sub>R</sub>",side:"right"},thickness:12}}});
+  }
+  // the solved chain lies on the sweep only if its two couplings are equal
+  if(!sweep || (solved.GammaL===solved.GammaR)){
+    const r=call("poles");
+    tr.push({x:r.re,y:r.im,customdata:r.im.map((im,m)=>info(im,r.width[m],r.life[m])),type:"scattergl",mode:"markers",hovertemplate:hover,
+      marker:{symbol:"x-thin",size:11,line:{width:2,color:sweep?"#d13826":"#2e73c7"}}});
+  }
+  const title = sweep ? `Pole trajectories${solved.GammaL===solved.GammaR?" (crosses: solved chain)":""}` : "Poles of G<sup>r</sup>: eigenvalues of H<sub>eff</sub> = K + Σ";
+  Plotly.react("plot",tr,{...LAY,title,showlegend:false,hovermode:"closest",
+    xaxis:{...LAY.xaxis,title:"Re <i>E</i>"},yaxis:{...LAY.yaxis,title:"Im <i>E</i>",zeroline:true,zerolinecolor:"#b9c3d0"}},CFG);
 }
 
 // Current loops: hopping (bonds), Cooper-pair (substrate) and lead currents.
@@ -374,6 +405,8 @@ function build(){
     b.onclick=()=>{ sweep=k; [...$("sweep").children].forEach(x=>x.classList.toggle("on",x===b)); draw(); }; $("sweep").appendChild(b); });
   ["Diagram","Plot"].forEach(m=>{ const b=document.createElement("button"); b.textContent=m; b.className=m===curMode?"on":"";
     b.onclick=()=>{ curMode=m; [...$("curMode").children].forEach(x=>x.classList.toggle("on",x.textContent===m)); draw(); window.dispatchEvent(new Event("resize")); }; $("curMode").appendChild(b); });
+  ["Solved chain","Γ sweep"].forEach(m=>{ const b=document.createElement("button"); b.textContent=m; b.className=m===poleMode?"on":"";
+    b.onclick=()=>{ poleMode=m; [...$("poleMode").children].forEach(x=>x.classList.toggle("on",x.textContent===m)); draw(); }; $("poleMode").appendChild(b); });
   // arrow tooltip (mouse hover or tap)
   const showTip=e=>{ const a=e.target.closest(".arr"), t=$("tip");
     if(!a){ t.style.display="none"; return; }
