@@ -176,7 +176,7 @@ const PRESETS = { // Nsite tHop mu Delta GL GR GT mSite muL muR muT Temp
   Majorana:[10,1,0,1,.5,.5,0,1,0,0,0,.01], Normal:[10,1,0,0,.5,.5,0,1,0,0,0,.01], Biased:[10,1,0,.5,.5,.5,.01,2,.8,-.8,0,.02]};
 const KEYS = ["Nsite","tHop","mu","Delta","GammaL","GammaR","GammaT","mSite","muL","muR","muT","Temp"];
 const VIEWS = ["Occupation","LDOS","Wavefunction","Spectrum","Current Profile","Transport (I-V & G)","Poles","G Map"];
-const V = {}; [...CHAIN,...FAST].forEach(s=>V[s[0]]=s[5]);
+const V = {}; [...CHAIN,...FAST,MAPV].forEach(s=>V[s[0]]=s[5]);
 let ldosSel = new Set([1,5]);
 let solved = null, view = "Occupation", lead = "Tip", pins = [], transport = null, transportKey = null, trTimer = 0, solveId = 0, curMode = "Diagram", sweep = "mu", poleMode = "Solved chain", wfBasis = "Electron / hole", py = null;
 const $ = id => document.getElementById(id);
