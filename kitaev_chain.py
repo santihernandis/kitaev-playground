@@ -283,6 +283,16 @@ def compute_wavefunction(sys, state_idx=1):
             "Electron": u2, "Hole": v2, "Total": u2 + v2}
 
 
+def compute_spectrum(sys, sweep="mu", npts=301):
+    """BdG eigenvalues of the isolated chain while sweeping mu or Delta."""
+    p = sys["Params"]
+    lim = max(3.0, 2 * p["tHop"] + 1.0)
+    lo, hi = (-lim, lim) if sweep == "mu" else (0.0, max(1.5, p["Delta"]))
+    x = np.union1d(np.linspace(lo, hi, int(npts)), [p[sweep]])   # current value is exact
+    E = np.array([np.linalg.eigvalsh(kitaev_hamiltonian(p, **{sweep: v})) for v in x])
+    return {"Sweep": sweep, "X": x, "E": E, "Current": p[sweep], "Params": p}
+
+
 def _lead_columns_weights(sys, p, e_grid):
     """Columns of G^r attached to the leads and their weights Gamma * f(E)."""
     n, temp = p["Nsite"], p["Temp"]

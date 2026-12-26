@@ -82,6 +82,13 @@ def wavefunction(idx):
                  "hole": w["Hole"], "energy": w["Energy"], "idx": int(idx)})
 
 
+def spectrum(sweep):
+    r = kc.compute_spectrum(_sys, sweep)
+    n = r["E"].shape[1] // 2
+    return _out({"x": r["X"], "levels": r["E"].T, "low": [n - 1, n], "current": r["Current"],
+                 "at": int(np.searchsorted(r["X"], r["Current"])), "tHop": r["Params"]["tHop"]})
+
+
 def current_profile(bias_json):
     r = kc.compute_current_profile(_sys, **_bias(json.loads(bias_json)))
     return _out({"bonds": r["Bonds"], "I": r["BondCurrents"], "tip": r["Params"]["mSite"],

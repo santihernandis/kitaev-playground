@@ -126,6 +126,11 @@
       <div class="row" id="stateRow"><label>State</label><input type="range" id="state" min="1" max="20" step="1" value="1"><output id="stateOut">1</output></div>
     </div>
 
+    <div data-views="Spectrum">
+      <div class="hint">Swept parameter</div>
+      <div class="seg" id="sweep"></div>
+    </div>
+
     <div data-views="Transport (I-V & G)">
       <div class="hint">Lead whose bias is swept</div>
       <div class="seg" id="lead"></div>
@@ -148,10 +153,10 @@ const FAST = [["muL","μ<sub>L</sub>",-10,10,0.1,0],["muR","μ<sub>R</sub>",-10,
 const PRESETS = { // Nsite tHop mu Delta GL GR GT mSite muL muR muT Temp
   Majorana:[10,1,0,1,.5,.5,0,1,0,0,0,.01], Normal:[10,1,0,0,.5,.5,0,1,0,0,0,.01], Biased:[10,1,0,.5,.5,.5,.01,2,.8,-.8,0,.02]};
 const KEYS = ["Nsite","tHop","mu","Delta","GammaL","GammaR","GammaT","mSite","muL","muR","muT","Temp"];
-const VIEWS = ["Occupation","LDOS","Wavefunction","Current Profile","Transport (I-V & G)"];
+const VIEWS = ["Occupation","LDOS","Wavefunction","Spectrum","Current Profile","Transport (I-V & G)"];
 const V = {}; [...CHAIN,...FAST].forEach(s=>V[s[0]]=s[5]);
 let ldosSel = new Set([1,5]);
-let solved = null, view = "Occupation", lead = "Tip", pins = [], transport = null, transportKey = null, trTimer = 0, solveId = 0, curMode = "Diagram", py = null;
+let solved = null, view = "Occupation", lead = "Tip", pins = [], transport = null, transportKey = null, trTimer = 0, solveId = 0, curMode = "Diagram", sweep = "mu", py = null;
 const $ = id => document.getElementById(id);
 const fmt = (v,step)=> (step>=1? String(Math.round(v)) : String(+(+v).toPrecision(3)));
 const LAY = {margin:{l:60,r:20,t:40,b:50}, font:{size:13}, paper_bgcolor:"#fff", plot_bgcolor:"#fff", xaxis:{gridcolor:"#eceff4",zeroline:false}, yaxis:{gridcolor:"#eceff4",zeroline:false}};
@@ -223,6 +228,8 @@ function draw(){
       {x:r.sites,y:r.electron,mode:"lines+markers",name:"Electron |u|²",line:{dash:"dash"}},
       {x:r.sites,y:r.hole,mode:"lines+markers",name:"Hole |v|²",line:{dash:"dot"}}],
       {...LAY,title:`State #${r.idx} (E = ${(+r.energy).toPrecision(4)}) · isolated chain`,xaxis:{...LAY.xaxis,title:"Site index <i>j</i>",dtick:1},yaxis:{...LAY.yaxis,title:"Probability density"}},CFG);
+  } else if(view==="Spectrum"){
+    drawSpectrum();
   } else if(view==="Current Profile"){
     const r=call("current_profile",bias());
     if(curMode==="Diagram"){ drawLoops(r); return; }
@@ -247,6 +254,23 @@ function draw(){
       xaxis:{...LAY.xaxis,title:"Bias <i>V</i>"},yaxis:{...LAY.yaxis,title:"G (2e²/h)"}},CFG);
     Plotly.react("plot2",[{x:t.v,y:t.i,mode:"lines"}],{...LAY,title:`${t.lead}: I-V curve`,xaxis:{...LAY.xaxis,title:"Bias <i>V</i>"},yaxis:{...LAY.yaxis,title:"Current <i>I</i>"}},CFG);
   }
+}
+
+// Eigenvalues of the isolated chain vs mu or Delta; the lowest |E| pair is highlighted
+function drawSpectrum(){
+  const r=call("spectrum",sweep), sym=sweep==="mu"?"<i>μ</i>":"<i>Δ</i>", other=sweep==="mu"?`<i>Δ</i> = ${solved.Delta}`:`<i>μ</i> = ${solved.mu}`;
+  const join=ks=>({x:ks.flatMap(()=>[...r.x,null]), y:ks.flatMap(k=>[...r.levels[k],null])});
+  const rest=r.levels.map((_,k)=>k).filter(k=>!r.low.includes(k));
+  const vline=(x,color,dash)=>({type:"line",x0:x,x1:x,yref:"paper",y0:0,y1:1,line:{color,dash,width:1.2}});
+  const shapes=[vline(r.current,"#14233c","dash")], notes=[];
+  if(sweep==="mu" && solved.Delta>0) [-2,2].forEach(s=>{ shapes.push(vline(s*r.tHop,"#d13826","dot"));
+    notes.push({x:s*r.tHop,y:1,yref:"paper",yanchor:"bottom",showarrow:false,text:`<i>μ</i> = ${s<0?"−":""}2<i>t</i>`,font:{color:"#d13826",size:12}}); });
+  Plotly.react("plot",[{...join(rest),mode:"lines",name:"Other levels",line:{color:"#9aa4b5",width:1}},
+    {...join(r.low),mode:"lines",name:"Lowest |E| pair",line:{color:"#e0792b",width:2.5}},
+    {x:r.low.map(()=>r.current),y:r.low.map(k=>r.levels[k][r.at]),mode:"markers",name:`Current ${sym}`,marker:{color:"#14233c",size:8}}],
+    {...LAY,title:{text:`Spectrum of the isolated chain (${other}) · lowest |E| = ${Math.abs(r.levels[r.low[1]][r.at]).toPrecision(3)}`,y:1,yref:"container",yanchor:"top",pad:{t:10}},
+     margin:{l:60,r:20,t:80,b:50},showlegend:true,legend:{orientation:"h",x:0,y:1.06,yanchor:"bottom"},shapes,annotations:notes,
+     xaxis:{...LAY.xaxis,title:sym},yaxis:{...LAY.yaxis,title:"Energy <i>E<sub>n</sub></i>"}},CFG);
 }
 
 // Current loops: hopping (bonds), Cooper-pair (substrate) and lead currents.
@@ -346,6 +370,8 @@ function build(){
   Object.keys(PRESETS).forEach(n=>{ const b=document.createElement("button"); b.textContent=n; b.onclick=()=>applyPreset(n); $("presets").appendChild(b); });
   ["Tip","Left","Right"].forEach(l=>{ const b=document.createElement("button"); b.textContent=l; b.className=l===lead?"on":"";
     b.onclick=()=>{ lead=l; [...$("lead").children].forEach(x=>x.classList.toggle("on",x.textContent===l)); draw(); }; $("lead").appendChild(b); });
+  [["mu","μ"],["Delta","Δ"]].forEach(([k,lab])=>{ const b=document.createElement("button"); b.textContent=lab; b.className=k===sweep?"on":"";
+    b.onclick=()=>{ sweep=k; [...$("sweep").children].forEach(x=>x.classList.toggle("on",x===b)); draw(); }; $("sweep").appendChild(b); });
   ["Diagram","Plot"].forEach(m=>{ const b=document.createElement("button"); b.textContent=m; b.className=m===curMode?"on":"";
     b.onclick=()=>{ curMode=m; [...$("curMode").children].forEach(x=>x.classList.toggle("on",x.textContent===m)); draw(); window.dispatchEvent(new Event("resize")); }; $("curMode").appendChild(b); });
   // arrow tooltip (mouse hover or tap)
