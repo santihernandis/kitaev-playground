@@ -61,6 +61,11 @@
   #modal h3 { margin:0; font-size:17px; }
   #mTex { overflow-x:auto; overflow-y:hidden; font-size:14px; padding:2px 0; }
   #mPlot { width:100%; height:340px; }
+  #theoryBtn { margin-left:auto; padding:4px 8px; font-size:12px; color:var(--blue); }
+  #mTheory { display:none; } #modal.theory #mTheory { display:block; } #modal.theory :is(#mTex,#mNote,#mPlot) { display:none; }
+  #mTheory h4 { margin:16px 0 2px; font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--mut); }
+  #mTheory .tx { overflow-x:auto; overflow-y:hidden; font-size:14px; } #mTheory .tx .katex-display { margin:8px 0; }
+  #mTheory p { font-size:13px; margin:4px 0; }
   .diagram #plot { display:none; } .diagram #loops { display:block; }
   #plot2 { display:none; } .twin #plot2 { display:block; }
   input[type=text], select { width:100%; font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:8px; }
@@ -83,13 +88,14 @@
 <div id="tip"></div>
 <div id="modal" role="dialog" aria-modal="true" aria-labelledby="mTitle"><div class="box">
   <header><h3 id="mTitle"></h3><button id="mClose" aria-label="Close">✕</button></header>
-  <div id="mTex"></div><div class="hint" id="mNote"></div><div id="mPlot"></div>
+  <div id="mTex"></div><div class="hint" id="mNote"></div><div id="mPlot"></div><div id="mTheory"></div>
 </div></div>
 <div class="app">
 <aside>
   <header class="brand">
     <img src="favicon.svg" alt="" width="42" height="42">
     <div><h1>Kitaev Chain</h1><div class="sub">PLAYGROUND</div></div>
+    <button id="theoryBtn" aria-haspopup="dialog">Theory</button>
   </header>
   <div class="status" id="status"></div>
   <div class="pending" id="pending"></div>
@@ -420,7 +426,7 @@ function openModal(kind,key){
   Plotly.newPlot("mPlot",[{x:r.e,y:r.j,mode:"lines",fill:"tozeroy",line:{width:1.5,color:{bond:"#d13826",sc:"#266bc7",lead:"#26994d"}[kind]}}],
     {...LAY,margin:{l:70,r:15,t:10,b:45},xaxis:{...LAY.xaxis,title:"Energy <i>E</i>",range:[-lim,lim]},yaxis:{...LAY.yaxis,title:"Integrand dI/dE",zeroline:true,exponentformat:"e"}},CFG);
 }
-function closeModal(){ $("modal").classList.remove("open"); Plotly.purge("mPlot"); }
+function closeModal(){ $("modal").classList.remove("open","theory"); Plotly.purge("mPlot"); }
 
 function buildChips(){
   const n=Math.round(solved.Nsite), host=$("ldosChips");
@@ -570,6 +576,54 @@ function build(){
     await solve();
   }catch(e){ $("loadmsg").textContent="Failed to load: "+e; console.error(e); }
 })();
+</script>
+<script>
+// Theory modal. Every formula mirrors kitaev_chain.py. Entries: [heading, TeX or {p: text}, ...]
+const R=String.raw, THEORY=[
+  ["Model",
+    R`H=-\mu\sum_{j=1}^{N}c_j^\dagger c_j+\sum_{j=1}^{N-1}\Big[-t\,c_j^\dagger c_{j+1}+\Delta\,c_j^\dagger c_{j+1}^\dagger+\mathrm{h.c.}\Big]`,
+    R`\begin{gathered}H=\tfrac12\Psi^\dagger H_{\rm BdG}\Psi+\mathrm{const},\qquad\Psi=(c_1,\dots,c_N,c_1^\dagger,\dots,c_N^\dagger)^T\\ H_{\rm BdG}=\begin{pmatrix}h&D\\-D&-h\end{pmatrix},\quad h_{jj}=-\mu,\;\;h_{j,j\pm1}=-t,\;\;D_{j,j+1}=-D_{j+1,j}=\Delta\end{gathered}`],
+  ["Leads and Green's function",
+    R`\Sigma^r=-\frac{i}{2}\sum_{\ell=L,R,T}\Gamma_\ell\big(P_{s_\ell}+P_{N+s_\ell}\big),\qquad G^r(E)=\big(E+i\eta-H_{\rm BdG}-\Sigma^r\big)^{-1}`,
+    {p:"Lead sites: s_L = 1, s_R = N, s_T = tip site. P_a projects on Nambu component a; η = 10⁻⁶."}],
+  ["Correlator",
+    R`\begin{gathered}C_{ab}=\langle\Psi_b^\dagger\Psi_a\rangle=\int dE\,c_{ab}(E),\qquad f(x)=\frac{1}{e^{x/T}+1}\\ c_{ab}(E)=\sum_\ell\frac{\Gamma_\ell}{2\pi}\Big[f(E-\mu_\ell)\,G^r_{a,s_\ell}G^{r*}_{b,s_\ell}+f(E+\mu_\ell)\,G^r_{a,N+s_\ell}G^{r*}_{b,N+s_\ell}\Big]\end{gathered}`,
+    {p:"Occupation n_j = C_jj, evaluated in closed form (digamma functions)."}],
+  ["Currents",
+    R`I_{j\to j+1}=2t\,\mathrm{Im}\,\langle c_j^\dagger c_{j+1}\rangle=2t\,\mathrm{Im}\,C_{j+1,j}`,
+    R`I^{sc}_j=2\Delta\,\mathrm{Im}\big[\langle c_j^\dagger c_{j+1}^\dagger\rangle-\langle c_j^\dagger c_{j-1}^\dagger\rangle\big]=2\Delta\,\mathrm{Im}\big[C_{N+j+1,j}-C_{N+j-1,j}\big]`,
+    R`I_\ell=\Gamma_\ell\int dE\,\Big[\rho_{s_\ell}(E)\,f(E-\mu_\ell)-c_{s_\ell s_\ell}(E)\Big],\qquad\rho_j=-\frac1\pi\,\mathrm{Im}\,G^r_{jj}`,
+    {p:"Terms outside the chain are zero. Energy integrals for currents are numerical, over a finite grid."}],
+  ["Charge conservation",
+    R`I_{j-1\to j}-I_{j\to j+1}+I^{sc}_j+\sum_{\ell:\,s_\ell=j}I_\ell=0,\qquad\sum_\ell I_\ell+\sum_j I^{sc}_j=0`],
+  ["Conductance of lead α",
+    R`G_\alpha=\pi\,\frac{dI_\alpha}{dV}=G^{N}+G^{A}+G^{CA}\quad\big[2e^2/h\big],\qquad V=\mu_\alpha`,
+    R`\begin{aligned}\text{Normal:}\quad G^{N}&=\tfrac12\sum_{\beta\ne\alpha}\Gamma_\alpha\Gamma_\beta\int dE\,K(E-V)\,\big|G^r_{s_\alpha,s_\beta}\big|^2\\ \text{Local Andreev:}\quad G^{A}&=\tfrac12\,\Gamma_\alpha^2\int dE\,\big[K(E-V)+K(E+V)\big]\big|G^r_{s_\alpha,N+s_\alpha}\big|^2\\ \text{Crossed Andreev:}\quad G^{CA}&=\tfrac12\sum_{\beta\ne\alpha}\Gamma_\alpha\Gamma_\beta\int dE\,K(E-V)\,\big|G^r_{s_\alpha,N+s_\beta}\big|^2\end{aligned}`,
+    R`K(E)=-\frac{\partial f}{\partial E}=\frac{1}{4T\cosh^2(E/2T)}`,
+    {p:"Only the bias of lead α is swept; the other leads stay at fixed potential."}],
+  ["Units and signs",
+    {p:"e = ħ = k_B = 1 (h = 2π). Energies, temperature and biases share one unit. Currents count electrons."},
+    {p:"Positive: hopping current from j to j+1; lead and Cooper-pair currents into the site. Potentials are measured from the superconductor."}],
+  ["Limitations",
+    {p:"Spinless and non-interacting. Δ is fixed, not self-consistent. Wide-band leads: constant Γ, no real part of the self-energy. Steady state only. Wavefunctions are those of the isolated chain."}]
+];
+function openTheory(){
+  const host=$("mTheory");
+  if(!host.childElementCount) THEORY.forEach(([title,...items])=>{
+    const add=(tag,cls)=>{ const el=document.createElement(tag); if(cls) el.className=cls; host.appendChild(el); return el; };
+    add("h4").textContent=title;
+    items.forEach(it=>{
+      if(it.p) add("p").textContent=it.p;
+      else if(window.katex) katex.render(it,add("div","tx"),{displayMode:true,throwOnError:false});
+      else add("div","tx").textContent=it;
+    });
+  });
+  $("tip").style.display="none";
+  $("mTitle").textContent="Theory";
+  $("modal").classList.add("open","theory");
+  $("modal").querySelector(".box").scrollTop=0;
+}
+$("theoryBtn").onclick=openTheory;
 </script>
 </body>
 </html>
