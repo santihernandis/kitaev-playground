@@ -42,6 +42,8 @@
   .tabs button { flex:1; min-width:110px; padding:11px 8px; font-size:15px; border-radius:10px; }
   .tabs button.on { background:linear-gradient(180deg,#3a86e0,#2e73c7); border-color:var(--blue); color:#fff; font-weight:600; box-shadow:0 3px 10px rgba(46,115,199,.35); }
   .diag { font-size:12px; min-height:18px; margin:2px 2px 6px; }
+  .subbar { display:flex; align-items:flex-start; gap:6px; } .subbar .diag { flex:1; }
+  .subbar button { font-size:12px; padding:1px 9px; margin-bottom:4px; color:var(--mut); white-space:nowrap; }
   #plot, #plot2 { width:100%; background:#fff; border:1px solid var(--line); border-radius:14px; box-shadow:0 2px 12px rgba(20,35,60,.05); overflow:hidden; }
   #plot { height:calc(100vh - 150px); min-height:380px; }
   .twin #plot, .twin #plot2 { height:calc((100vh - 160px)/2); min-height:260px; margin-bottom:8px; }
@@ -144,7 +146,7 @@
 </aside>
 <main>
   <div class="tabs" id="tabs"></div>
-  <div class="diag" id="diag"></div>
+  <div class="subbar"><div class="diag" id="diag"></div><button id="csv">Download CSV</button><button id="link">Copy link</button></div>
   <div id="plot"></div><div id="plot2"></div><div id="loops"></div>
 </main>
 </div>
@@ -393,6 +395,66 @@ function applyPreset(name){
   KEYS.forEach((k,i)=>setSlider(k,PRESETS[name][i])); solve();
 }
 
+// ---------- export & share ----------
+const plain = s=>String((s&&s.text!==undefined?s.text:s)??"").replace(/<[^>]*>/g,"");
+const csvCell = v=>{ const s=String(v??""); return /[",\n\r#]/.test(s)?`"${s.replace(/"/g,'""')}"`:s; };
+const csvRows = rows=>rows.map(r=>r.map(csvCell).join(",")).join("\n")+"\n";
+// Long format over any Plotly traces: one row per point (per cell for heatmaps / contours)
+function plotsToCsv(plots){
+  const comments=[], rows=[["plot","series","x","y","z"]];
+  plots.forEach((p,k)=>{
+    const L=p.layout||{};
+    comments.push(`# plot ${k+1}: ${plain(L.title)} | x = ${plain(L.xaxis?.title)} | y = ${plain(L.yaxis?.title)}`);
+    p.data.forEach((t,i)=>{
+      const name=plain(t.name)||`trace ${i+1}`, at=(a,j,a0,da)=>a?a[j]:(a0??0)+j*(da??1);
+      if(t.z){ Array.from(t.z).forEach((line,a)=>Array.from(line).forEach((z,b)=>{
+        const [ix,iy]=t.transpose?[a,b]:[b,a];
+        rows.push([k+1,name,at(t.x,ix,t.x0,t.dx),at(t.y,iy,t.y0,t.dy),z]); })); }
+      else { const n=(t.y||t.x||[]).length;
+        for(let j=0;j<n;j++) rows.push([k+1,name,at(t.x,j,t.x0,t.dx),at(t.y,j,t.y0,t.dy),""]); }
+    });
+  });
+  return comments.map(c=>c+"\n").join("")+csvRows(rows);
+}
+function loopsToCsv(r){
+  return "# bond > 0 flows from -> to; substrate and lead > 0 flows into the site\n"+csvRows([["type","from","to","current"],
+    ...r.I.map((v,k)=>["bond",k+1,k+2,v]),
+    ...r.sc.map((v,k)=>["substrate","substrate",k+1,v]),
+    ...r.leads.map(l=>["lead",`${l.name} lead`,l.site,l.I])]);
+}
+function downloadCsv(){
+  if(!solved) return;
+  const head=`# Kitaev Chain Playground: ${view}\n`+
+    [...CHAIN.map(s=>[s[0],solved[s[0]]]),...FAST.map(s=>[s[0],V[s[0]]])].map(([k,v])=>`# ${k} = ${v}\n`).join("");
+  const plots=[...document.querySelectorAll("main .js-plotly-plot")].filter(el=>el.offsetParent);
+  const body=document.querySelector("main").classList.contains("diagram") ? loopsToCsv(call("current_profile",bias())) : plotsToCsv(plots);
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([head+body],{type:"text/csv"}));
+  a.download=`kitaev_${view.toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/_$/,"")}.csv`;
+  a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+// Read a link hash: known keys only, numbers clamped to their slider range
+function parseHash(hash,specs,views){
+  const q=new URLSearchParams(hash.replace(/^#/,"")), out={values:{},view:null};
+  specs.forEach(([k,,lo,hi])=>{ const raw=q.get(k), v=Number(raw); if(raw&&Number.isFinite(v)) out.values[k]=Math.min(hi,Math.max(lo,v)); });
+  if(views.includes(q.get("view"))) out.view=q.get("view");
+  return out;
+}
+function restoreFromHash(){
+  const h=parseHash(location.hash,[...CHAIN,...FAST],VIEWS);
+  // CHAIN starts with Nsite, so dependent ranges are updated before mSite is set
+  Object.entries(h.values).forEach(([k,v])=>{ setSlider(k,v); if(k==="Nsite") limitDependents(); });
+  limitDependents();
+  if(h.view) view=h.view;
+}
+function copyLink(){
+  const q=new URLSearchParams();
+  CHAIN.forEach(s=>q.set(s[0],(solved||V)[s[0]])); FAST.forEach(s=>q.set(s[0],V[s[0]])); q.set("view",view);
+  const url=location.href.split("#")[0]+"#"+q, b=$("link"), manual=()=>prompt("Copy this link:",url);
+  if(!navigator.clipboard) return manual();
+  navigator.clipboard.writeText(url).then(()=>{ b.textContent="Link copied"; setTimeout(()=>b.textContent="Copy link",1500); },manual);
+}
+
 // ---------- setup ----------
 function build(){
   CHAIN.forEach(s=>mkSlider($("chainSliders"),s,k=>{ if(k==="Nsite") limitDependents(); updatePending(); }));
@@ -427,7 +489,10 @@ function build(){
   $("ldosEnds").onclick=()=>pickSites([1,Math.round(solved.Nsite)]);
   $("ldosTip").onclick=()=>pickSites([solved.mSite]);
   $("state").addEventListener("input",e=>{ $("stateOut").textContent=e.target.value; if(view==="Wavefunction") redraw(); });
-  setView("Occupation");
+  $("csv").onclick=downloadCsv;
+  $("link").onclick=copyLink;
+  restoreFromHash();
+  setView(view);
 }
 
 (async()=>{
