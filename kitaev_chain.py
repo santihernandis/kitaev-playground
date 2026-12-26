@@ -313,6 +313,37 @@ def compute_pole_sweep(sys, gammas):
     return {"Gamma": np.asarray(gammas), **_pole_data(np.linalg.eigvals(heffs))}
 
 
+def compute_majorana(sys, state_idx=1):
+    """Weights of the Majorana components (c_j = (gA_j + i gB_j)/2) of the
+    +-E pair that contains eigenstate `state_idx` of the isolated chain.
+
+    With phi = u+v (gA) and chi = u-v (gB) the BdG equations read
+    (h+D) phi = E chi, (h+D)^T chi = E phi, so an SVD of h+D gives the pair
+    directly, without the arbitrary mixing of nearly degenerate +E/-E states.
+
+    In the topological phase the lowest pair also gets the zero-mode envelope
+    C |r|^(2d), d = distance from the end, r = largest root of
+    (t+Delta) r^2 + mu r + (t-Delta) = 0 ("EnvA"/"EnvB"/"Root", else None).
+    """
+    p = sys["Params"]
+    n, t, mu, d = p["Nsite"], p["tHop"], p["mu"], p["Delta"]
+    K = kitaev_hamiltonian(p)
+    U, s, Wt = np.linalg.svd(K[:n, :n] + K[:n, n:])
+    level = (state_idx - 1) // 2
+    k = n - 1 - level                            # singular values are descending
+    wa, wb = np.abs(Wt[k]) ** 2, np.abs(U[:, k]) ** 2
+    env_a = env_b = root = None
+    if level == 0 and n > 1 and d > 0 and abs(mu) < 2 * t:
+        root = np.abs(np.roots([t + d, mu, t - d])).max()
+        decay = root ** (2.0 * np.arange(n))     # d = 0 .. n-1
+        half = (n + 1) // 2                      # fit on the mode's own side
+        fit = lambda w: decay * (w[:half][decay[:half] > 0] / decay[:half][decay[:half] > 0]).max()
+        env_b = fit(wb)                          # gB decays from site 1
+        env_a = fit(wa[::-1])[::-1]              # gA decays from site N
+    return {"Level": level + 1, "Energy": s[k], "Sites": np.arange(1, n + 1),
+            "A": wa, "B": wb, "EnvA": env_a, "EnvB": env_b, "Root": root}
+
+
 def _lead_columns_weights(sys, p, e_grid):
     """Columns of G^r attached to the leads and their weights Gamma * f(E)."""
     n, temp = p["Nsite"], p["Temp"]

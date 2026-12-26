@@ -100,6 +100,12 @@ def pole_sweep():
                  "width": r["Width"], "life": r["Lifetime"]})
 
 
+def majorana(idx):
+    w = kc.compute_majorana(_sys, int(idx))
+    return _out({"sites": w["Sites"], "a": w["A"], "b": w["B"], "energy": w["Energy"],
+                 "level": w["Level"], "envA": w["EnvA"], "envB": w["EnvB"], "root": w["Root"]})
+
+
 def current_profile(bias_json):
     r = kc.compute_current_profile(_sys, **_bias(json.loads(bias_json)))
     return _out({"bonds": r["Bonds"], "I": r["BondCurrents"], "tip": r["Params"]["mSite"],

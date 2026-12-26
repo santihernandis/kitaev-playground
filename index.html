@@ -125,6 +125,7 @@
 
     <div data-views="Wavefunction">
       <div class="hint">Eigenstate of the isolated chain, sorted by |E|</div>
+      <div class="seg" id="wfBasis"></div>
       <div class="row" id="stateRow"><label>State</label><input type="range" id="state" min="1" max="20" step="1" value="1"><output id="stateOut">1</output></div>
     </div>
 
@@ -163,7 +164,7 @@ const KEYS = ["Nsite","tHop","mu","Delta","GammaL","GammaR","GammaT","mSite","mu
 const VIEWS = ["Occupation","LDOS","Wavefunction","Spectrum","Current Profile","Transport (I-V & G)","Poles"];
 const V = {}; [...CHAIN,...FAST].forEach(s=>V[s[0]]=s[5]);
 let ldosSel = new Set([1,5]);
-let solved = null, view = "Occupation", lead = "Tip", pins = [], transport = null, transportKey = null, trTimer = 0, solveId = 0, curMode = "Diagram", sweep = "mu", poleMode = "Solved chain", py = null;
+let solved = null, view = "Occupation", lead = "Tip", pins = [], transport = null, transportKey = null, trTimer = 0, solveId = 0, curMode = "Diagram", sweep = "mu", poleMode = "Solved chain", wfBasis = "Electron / hole", py = null;
 const $ = id => document.getElementById(id);
 const fmt = (v,step)=> (step>=1? String(Math.round(v)) : String(+(+v).toPrecision(3)));
 const LAY = {margin:{l:60,r:20,t:40,b:50}, font:{size:13}, paper_bgcolor:"#fff", plot_bgcolor:"#fff", xaxis:{gridcolor:"#eceff4",zeroline:false}, yaxis:{gridcolor:"#eceff4",zeroline:false}};
@@ -231,6 +232,14 @@ function draw(){
     const r=call("ldos",JSON.stringify(sites));
     Plotly.react("plot",r.map(o=>({x:o.e,y:o.rho,mode:"lines",name:`Site ${o.site}`})),
       {...LAY,title:`Local density of states (<i>Δ</i> = ${solved.Delta})`,xaxis:{...LAY.xaxis,title:"Energy <i>E</i>",range:[-4.5,4.5]},yaxis:{...LAY.yaxis,title:"ρ<sub>j</sub>(E)"}},CFG);
+  } else if(view==="Wavefunction" && wfBasis==="Majorana"){
+    const r=call("majorana",+$("state").value), k=2*r.level;
+    const line=(y,name,color)=>({x:r.sites,y,mode:"lines+markers",name,line:{color},marker:{color}});
+    const env=(y,name,color)=>({x:r.sites,y,mode:"lines",name,line:{color,dash:"dot",width:1.5}});
+    const data=[line(r.a,"γ<sub>A</sub>","#2e73c7"),line(r.b,"γ<sub>B</sub>","#e0792b")];
+    if(r.root!==null) data.push(env(r.envA,"γ<sub>A</sub> zero-mode envelope","#2e73c7"),env(r.envB,"γ<sub>B</sub> zero-mode envelope","#e0792b"));
+    Plotly.react("plot",data,{...LAY,title:`States #${k-1}, #${k} (E = ±${(+r.energy).toPrecision(4)}) · isolated chain`,showlegend:true,legend:{orientation:"h",x:0,y:-.15,yanchor:"top"},
+      xaxis:{...LAY.xaxis,title:"Site index <i>j</i>",dtick:1},yaxis:{...LAY.yaxis,title:"Majorana weight (<i>c<sub>j</sub></i> = (γ<sub>A</sub> + <i>i</i>γ<sub>B</sub>)/2)",rangemode:"tozero"}},CFG);
   } else if(view==="Wavefunction"){
     const r=call("wavefunction",+$("state").value);
     Plotly.react("plot",[{x:r.sites,y:r.total,mode:"lines+markers",name:"Total |u|²+|v|²"},
@@ -469,6 +478,10 @@ function build(){
     b.onclick=()=>{ curMode=m; [...$("curMode").children].forEach(x=>x.classList.toggle("on",x.textContent===m)); draw(); window.dispatchEvent(new Event("resize")); }; $("curMode").appendChild(b); });
   ["Solved chain","Γ sweep"].forEach(m=>{ const b=document.createElement("button"); b.textContent=m; b.className=m===poleMode?"on":"";
     b.onclick=()=>{ poleMode=m; [...$("poleMode").children].forEach(x=>x.classList.toggle("on",x.textContent===m)); draw(); }; $("poleMode").appendChild(b); });
+
+
+  ["Electron / hole","Majorana"].forEach(m=>{ const b=document.createElement("button"); b.textContent=m; b.className=m===wfBasis?"on":"";
+    b.onclick=()=>{ wfBasis=m; [...$("wfBasis").children].forEach(x=>x.classList.toggle("on",x.textContent===m)); draw(); }; $("wfBasis").appendChild(b); });
   // arrow tooltip (mouse hover or tap)
   const showTip=e=>{ const a=e.target.closest(".arr"), t=$("tip");
     if(!a){ t.style.display="none"; return; }
