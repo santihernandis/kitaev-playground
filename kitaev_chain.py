@@ -273,6 +273,52 @@ def compute_conductance_parts(sys, lead="Tip", **opts):
     return {"Lead": lead, "V": v, "Normal": normal, "Andreev": andreev, "Crossed": crossed}
 
 
+def compute_conductance_map(params, lead, xname, xvals, v, dE=0.002):
+    """Local differential conductance G[iv, ix] (2e^2/h) of `lead` versus bias `v`
+    and the chain parameter `xname` ("mu" or "Delta").
+
+    Same scattering expression as compute_conductance_parts, but H_eff is
+    diagonalized once per x and only the matrix elements G^r_{a,b} between the
+    lead site a and the lead sites b are built.
+    """
+    p = merge_params(params)
+    n, temp = p["Nsite"], max(p["Temp"], 1e-12)
+    v = np.asarray(v, dtype=float)
+    emax = np.abs(v).max() + 20 * temp
+    e_grid = np.linspace(-emax, emax, int(np.ceil(2 * emax / dE)) + 1)
+    weights = np.full(len(e_grid), e_grid[1] - e_grid[0])
+    weights[[0, -1]] *= 0.5
+
+    def kernel(sign):                                  # -df/dE at E = sign*V
+        x = np.clip((e_grid[None, :] - sign * v[:, None]) / temp, -500.0, 500.0)
+        return weights / (4.0 * temp * np.cosh(x / 2) ** 2)
+
+    kp, km = kernel(1), kernel(-1)
+    leads = _leads(p)
+    me = leads[lead]
+    a = me["site"] - 1
+    others = [l for k, l in leads.items() if k != lead]
+    cols = [l["site"] - 1 for l in others]
+    cols = cols + [n + j for j in cols] + [n + a]      # normal, crossed, local Andreev
+    gam = me["Gamma"] * np.array([l["Gamma"] for l in others])
+
+    out = np.empty((len(v), len(xvals)))
+    for ix, x in enumerate(xvals):
+        q = {**p, xname: float(x)}
+        heff = kitaev_hamiltonian(q) + self_energy_matrix(q)
+        lam, R, Rinv, cond, err = _eig_heff(heff)
+        if cond < 1e8 and err < 1e-8:
+            g = (R[a] / (e_grid[:, None] + 1j * p["eta"] - lam)) @ Rinv[:, cols]
+        else:                                          # nearly defective H_eff
+            g = greens_function_grid(heff, e_grid + 1j * p["eta"])[:, a, cols]
+        g2 = np.abs(g) ** 2
+        t_normal = g2[:, :2] @ gam
+        t_crossed = g2[:, 2:4] @ gam
+        t_local = me["Gamma"] ** 2 * g2[:, 4]
+        out[:, ix] = 0.5 * (kp @ (t_normal + t_crossed) + (kp + km) @ t_local)
+    return out
+
+
 def compute_wavefunction(sys, state_idx=1):
     n = sys["Params"]["Nsite"]
     en = sys["Evals"][state_idx - 1]

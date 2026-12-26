@@ -125,3 +125,11 @@ def transport(lead, bias_json):
     return _out({"lead": r["Lead"], "site": r["Site"], "v": r["vGrid"], "i": r["iVals"],
                  "vmid": r["vMid"], "g": np.pi * r["gVals"],
                  "normal": d["Normal"], "andreev": d["Andreev"], "crossed": d["Crossed"]})
+
+
+def conductance_map(lead, xname, xvals_json, vmax, nv, temp):
+    """Columns of G(V, x) for the solved chain, sweeping xname ("mu" or "Delta")."""
+    v = np.linspace(-float(vmax), float(vmax), int(nv))
+    g = kc.compute_conductance_map({**_sys["Params"], "Temp": float(temp)}, lead, xname,
+                                   json.loads(xvals_json), v)
+    return _out({"v": v, "g": g.T})

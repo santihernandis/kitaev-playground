@@ -104,7 +104,7 @@
   <div class="panelopts">
     <div class="sec" id="optsTitle">View options</div>
 
-    <div data-views="Occupation,Current Profile,Transport (I-V & G)">
+    <div data-views="Occupation,Current Profile,Transport (I-V & G),G Map">
       <div id="fastSliders"></div>
     </div>
 
@@ -139,9 +139,16 @@
       <div class="seg" id="poleMode"></div>
     </div>
 
-    <div data-views="Transport (I-V & G)">
+    <div data-views="Transport (I-V & G),G Map">
       <div class="hint">Lead whose bias is swept</div>
       <div class="seg" id="lead"></div>
+    </div>
+
+    <div data-views="G Map">
+      <div class="hint">Horizontal axis</div>
+      <div class="seg" id="mapAxis"></div>
+      <div id="mapSliders"></div>
+      <button class="primary" id="mapRun">Compute map</button>
     </div>
   </div>
 </aside>
@@ -158,10 +165,11 @@ const CHAIN = [ // key, label, min, max, step, init
   ["Delta","<i>Δ</i>",0,1.5,0.05,0.5], ["GammaL","Γ<sub>L</sub>",0,2,0.05,0.5], ["GammaR","Γ<sub>R</sub>",0,2,0.05,0.5],
   ["GammaT","Γ<sub>T</sub>",0,1,0.01,0.01], ["mSite","mSite",1,10,1,2]];
 const FAST = [["muL","μ<sub>L</sub>",-10,10,0.1,0],["muR","μ<sub>R</sub>",-10,10,0.1,0],["muT","μ<sub>T</sub>",-10,10,0.1,0],["Temp","Temp",0.005,0.5,0.005,0.01]];
+const MAPV = ["Vmax","V<sub>max</sub>",0.1,3,0.1,2];
 const PRESETS = { // Nsite tHop mu Delta GL GR GT mSite muL muR muT Temp
   Majorana:[10,1,0,1,.5,.5,0,1,0,0,0,.01], Normal:[10,1,0,0,.5,.5,0,1,0,0,0,.01], Biased:[10,1,0,.5,.5,.5,.01,2,.8,-.8,0,.02]};
 const KEYS = ["Nsite","tHop","mu","Delta","GammaL","GammaR","GammaT","mSite","muL","muR","muT","Temp"];
-const VIEWS = ["Occupation","LDOS","Wavefunction","Spectrum","Current Profile","Transport (I-V & G)","Poles"];
+const VIEWS = ["Occupation","LDOS","Wavefunction","Spectrum","Current Profile","Transport (I-V & G)","Poles","G Map"];
 const V = {}; [...CHAIN,...FAST].forEach(s=>V[s[0]]=s[5]);
 let ldosSel = new Set([1,5]);
 let solved = null, view = "Occupation", lead = "Tip", pins = [], transport = null, transportKey = null, trTimer = 0, solveId = 0, curMode = "Diagram", sweep = "mu", poleMode = "Solved chain", wfBasis = "Electron / hole", py = null;
@@ -208,14 +216,47 @@ function ensureSolved(){ return !!solved; }
 let raf=0, deb=0; const redraw=()=>{ cancelAnimationFrame(raf); clearTimeout(deb);
   if(view.startsWith("Transport")) deb=setTimeout(draw,250); else raf=requestAnimationFrame(draw); };
 
+// Conductance map G(V, mu or Delta), computed column by column on request
+const MAPX = {mu:{sym:"<i>μ</i>",lo:-3,hi:3}, Delta:{sym:"<i>Δ</i>",lo:0,hi:1.5}};
+const MAP_NX = 61, MAP_NV = 201;
+let gmap = null, mapAxis = "mu", mapBusy = false;
+const mapKey = ()=>[lead,mapAxis,V.Vmax,V.Temp,solveId].join("|");
+async function computeMap(){
+  if(mapBusy || !ensureSolved()) return;
+  mapBusy=true; $("mapRun").disabled=true;
+  const key=mapKey(), ax=mapAxis, who=lead, vmax=V.Vmax, temp=V.Temp, {lo,hi,sym}=MAPX[ax];
+  const x=Array.from({length:MAP_NX},(_,i)=>+(lo+(hi-lo)*i/(MAP_NX-1)).toFixed(4)), cols=[];
+  let v=[];
+  try{
+    for(let i=0;i<MAP_NX && key===mapKey();i+=3){
+      $("status").textContent=`Computing G map… ${Math.round(100*i/MAP_NX)}%`; await tick();
+      if(key!==mapKey()) break;
+      const r=call("conductance_map",who,ax,JSON.stringify(x.slice(i,i+3)),vmax,MAP_NV,temp);
+      v=r.v; cols.push(...r.g);
+    }
+    if(cols.length===MAP_NX){
+      gmap={key,x,v,z:v.map((_,k)=>cols.map(c=>c[k])),sym,lead:who,site:{Left:1,Right:solved.Nsite,Tip:solved.mSite}[who]};
+      $("status").textContent="G map ready.";
+    } else $("status").textContent="G map cancelled: settings changed.";
+  }catch(e){ $("status").textContent="G map failed."; console.error(e); }
+  mapBusy=false; $("mapRun").disabled=false; draw();
+}
+function drawMap(){
+  if(!gmap){ Plotly.react("plot",[],{...LAY,annotations:[{text:"Press “Compute map”",showarrow:false,font:{size:15,color:"#888"}}],xaxis:{visible:false},yaxis:{visible:false}},CFG); return; }
+  Plotly.react("plot",[{type:"heatmap",x:gmap.x,y:gmap.v,z:gmap.z,zmin:0,colorscale:"Viridis",colorbar:{title:{text:"G (2e²/h)",side:"right"}},
+      hovertemplate:`${gmap.sym} = %{x}<br>V = %{y:.3f}<br>G = %{z:.3f}<extra></extra>`}],
+    {...LAY,title:`${gmap.lead}: conductance map (site ${gmap.site})${gmap.key!==mapKey()?" — outdated":""}`,
+     xaxis:{...LAY.xaxis,title:gmap.sym},yaxis:{...LAY.yaxis,title:"Bias <i>V</i>"}},CFG);
+}
+
 function draw(){
   if(!ensureSolved()) return;
   $("diag").textContent=""; $("diag").style.color="";
   document.querySelector("main").classList.toggle("twin", view.startsWith("Transport"));
   document.querySelector("main").classList.toggle("diagram", view==="Current Profile" && curMode==="Diagram");
-  ["Tip","Left","Right"].forEach(l=>{});
   const leadMu = {Tip:"muT",Left:"muL",Right:"muR"}[lead];
-  ["muL","muR","muT"].forEach(k=>$("row_"+k).classList.toggle("off", view.startsWith("Transport") && k===leadMu));
+  ["muL","muR","muT"].forEach(k=>{ $("row_"+k).classList.toggle("off", view.startsWith("Transport") && k===leadMu); $("row_"+k).style.display=view==="G Map"?"none":""; });
+  if(view==="G Map"){ drawMap(); return; }
   if(view==="Poles"){
     drawPoles();
   } else if(view==="Occupation"){
@@ -474,6 +515,12 @@ function build(){
     b.onclick=()=>{ lead=l; [...$("lead").children].forEach(x=>x.classList.toggle("on",x.textContent===l)); draw(); }; $("lead").appendChild(b); });
   [["mu","μ"],["Delta","Δ"]].forEach(([k,lab])=>{ const b=document.createElement("button"); b.textContent=lab; b.className=k===sweep?"on":"";
     b.onclick=()=>{ sweep=k; [...$("sweep").children].forEach(x=>x.classList.toggle("on",x===b)); draw(); }; $("sweep").appendChild(b); });
+
+
+  mkSlider($("mapSliders"),MAPV,()=>redraw());
+  Object.keys(MAPX).forEach(k=>{ const b=document.createElement("button"); b.innerHTML=MAPX[k].sym; b.className=k===mapAxis?"on":"";
+    b.onclick=()=>{ mapAxis=k; [...$("mapAxis").children].forEach(x=>x.classList.toggle("on",x===b)); draw(); }; $("mapAxis").appendChild(b); });
+  $("mapRun").onclick=computeMap;
   ["Diagram","Plot"].forEach(m=>{ const b=document.createElement("button"); b.textContent=m; b.className=m===curMode?"on":"";
     b.onclick=()=>{ curMode=m; [...$("curMode").children].forEach(x=>x.classList.toggle("on",x.textContent===m)); draw(); window.dispatchEvent(new Event("resize")); }; $("curMode").appendChild(b); });
   ["Solved chain","Γ sweep"].forEach(m=>{ const b=document.createElement("button"); b.textContent=m; b.className=m===poleMode?"on":"";
