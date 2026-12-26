@@ -188,7 +188,10 @@ const fmt = (v,step)=> (step>=1? String(Math.round(v)) : String(+(+v).toPrecisio
 const LAY = {margin:{l:60,r:20,t:40,b:50}, font:{size:13}, paper_bgcolor:"#fff", plot_bgcolor:"#fff", xaxis:{gridcolor:"#eceff4",zeroline:false}, yaxis:{gridcolor:"#eceff4",zeroline:false}};
 const CFG = {responsive:true, displaylogo:false};
 // title above a horizontal legend, so neither covers the data on narrow screens
-const topLegend = text=>({title:{text,y:1,yref:"container",yanchor:"top",pad:{t:10}},showlegend:true,legend:{orientation:"h",x:0,y:1.02,yanchor:"bottom"},margin:{l:60,r:20,t:72,b:50}});
+// legend above the plot on wide screens, below it on phones so it never covers the title
+const topLegend = text=> innerWidth<500
+  ? {title:{text,font:{size:13}},showlegend:true,legend:{orientation:"h",x:0,y:-.22,yanchor:"top"},margin:{l:55,r:10,t:44,b:50}}
+  : {title:{text,y:1,yref:"container",yanchor:"top",pad:{t:10}},showlegend:true,legend:{orientation:"h",x:0,y:1.02,yanchor:"bottom"},margin:{l:60,r:20,t:72,b:50}};
 
 function mkSlider(host, spec, onchange){
   const [k,lab,lo,hi,step,init]=spec;
@@ -302,13 +305,16 @@ function render(){
     Plotly.react("plot",r.map(o=>({x:o.e,y:o.rho,mode:"lines",name:`Site ${o.site}`})),
       {...LAY,title:`LDOS (<i>Δ</i> = ${solved.Delta})`,xaxis:{...LAY.xaxis,title:"Energy <i>E</i>",range:[-ldosLim(),ldosLim()]},yaxis:{...LAY.yaxis,title:"LDOS ρ<sub>j</sub>(E)"}},CFG);
   } else if(view==="Wavefunction" && wfBasis==="Majorana"){
-    const r=call("majorana",+$("state").value), k=2*r.level;
+    // the State slider follows the Nsite slider, which may be ahead of the solved chain
+    const r=call("majorana",Math.min(+$("state").value,2*solved.Nsite)), k=2*r.level;
+    // near a double root the envelope grows far above the data: keep the axis on the weights
+    const top=Math.max(...r.a,...r.b);
     const line=(y,name,color)=>({x:r.sites,y,mode:"lines+markers",name,line:{color},marker:{color}});
     const env=(y,name,color)=>({x:r.sites,y,mode:"lines",name,line:{color,dash:"dot",width:1.5}});
     const data=[line(r.a,"γ<sub>A</sub>","#2e73c7"),line(r.b,"γ<sub>B</sub>","#e0792b")];
     if(r.root!==null) data.push(env(r.envA,"γ<sub>A</sub> envelope","#2e73c7"),env(r.envB,"γ<sub>B</sub> envelope","#e0792b"));
     Plotly.react("plot",data,{...LAY,...topLegend(`States #${k-1}, #${k} (E = ±${(+r.energy).toPrecision(4)})`),
-      xaxis:{...LAY.xaxis,title:"Site index <i>j</i>",dtick:1},yaxis:{...LAY.yaxis,title:"Majorana weight (<i>c<sub>j</sub></i> = (γ<sub>A</sub> + <i>i</i>γ<sub>B</sub>)/2)",rangemode:"tozero"}},CFG);
+      xaxis:{...LAY.xaxis,title:"Site index <i>j</i>",dtick:1},yaxis:{...LAY.yaxis,title:"Majorana weight (<i>c<sub>j</sub></i> = (γ<sub>A</sub> + <i>i</i>γ<sub>B</sub>)/2)",range:[-.04*top,1.3*top]}},CFG);
   } else if(view==="Wavefunction"){
     const r=call("wavefunction",Math.min(+$("state").value,2*solved.Nsite));
     Plotly.react("plot",[{x:r.sites,y:r.total,mode:"lines+markers",name:"Total"},
@@ -361,7 +367,8 @@ function drawSpectrum(){
     {...join(r.low),mode:"lines",name:"Lowest |E| pair",line:{color:"#e0792b",width:2.5}},
     {x:r.low.map(()=>r.current),y:r.low.map(k=>r.levels[k][r.at]),mode:"markers",name:`Current ${sym}`,marker:{color:"#14233c",size:8}}],
     {...LAY,title:{text:`Spectrum (${other}) · min |E| = ${Math.abs(r.levels[r.low[1]][r.at]).toPrecision(3)}`,y:1,yref:"container",yanchor:"top",pad:{t:10}},
-     margin:{l:60,r:20,t:80,b:50},showlegend:true,legend:{orientation:"h",x:0,y:1.06,yanchor:"bottom"},shapes,annotations:notes,
+     ...(innerWidth<500 ? topLegend(`min |E| = ${Math.abs(r.levels[r.low[1]][r.at]).toPrecision(3)}`)
+       : {margin:{l:60,r:20,t:80,b:50},showlegend:true,legend:{orientation:"h",x:0,y:1.06,yanchor:"bottom"}}),shapes,annotations:notes,
      xaxis:{...LAY.xaxis,title:sym},yaxis:{...LAY.yaxis,title:"Energy <i>E<sub>n</sub></i>"}},CFG);
 }
 
@@ -525,7 +532,9 @@ function parseHash(hash,specs,views){
   return out;
 }
 function restoreFromHash(){
-  const h=parseHash(location.hash,[...CHAIN,...FAST],VIEWS);
+  // the mSite slider starts with max = 10: parse it against the largest Nsite instead
+  const specs=[...CHAIN,...FAST].map(s=>s[0]==="mSite"?[s[0],s[1],s[2],CHAIN[0][3]]:s);
+  const h=parseHash(location.hash,specs,VIEWS);
   // CHAIN starts with Nsite, so dependent ranges are updated before mSite is set
   Object.entries(h.values).forEach(([k,v])=>{ setSlider(k,v); if(k==="Nsite") limitDependents(); });
   limitDependents();
