@@ -202,8 +202,9 @@ function updatePending(){
 }
 function limitDependents(){
   const n=Math.round(V.Nsite);
-  const m=$("s_mSite"); m.max=n; if(+m.value>n){ setSlider("mSite",n); }
-  const st=$("state"); st.max=2*n; if(+st.value>2*n){ st.value=2*n; $("stateOut").textContent=2*n; }
+  // lowering max silently clamps the input value, so compare the stored values
+  $("s_mSite").max=n; if(V.mSite>n){ setSlider("mSite",n); }
+  const st=$("state"); st.max=2*n; $("stateOut").textContent=st.value;
 }
 const bias = ()=>JSON.stringify({muL:V.muL,muR:V.muR,muT:V.muT,Temp:V.Temp});
 const call = (fn,...a)=> JSON.parse(py.globals.get(fn)(...a));
@@ -288,7 +289,7 @@ function draw(){
     Plotly.react("plot",data,{...LAY,title:`States #${k-1}, #${k} (E = ±${(+r.energy).toPrecision(4)}) · isolated chain`,showlegend:true,legend:{orientation:"h",x:0,y:-.15,yanchor:"top"},
       xaxis:{...LAY.xaxis,title:"Site index <i>j</i>",dtick:1},yaxis:{...LAY.yaxis,title:"Majorana weight (<i>c<sub>j</sub></i> = (γ<sub>A</sub> + <i>i</i>γ<sub>B</sub>)/2)",rangemode:"tozero"}},CFG);
   } else if(view==="Wavefunction"){
-    const r=call("wavefunction",+$("state").value);
+    const r=call("wavefunction",Math.min(+$("state").value,2*solved.Nsite));
     Plotly.react("plot",[{x:r.sites,y:r.total,mode:"lines+markers",name:"Total |u|²+|v|²"},
       {x:r.sites,y:r.electron,mode:"lines+markers",name:"Electron |u|²",line:{dash:"dash"}},
       {x:r.sites,y:r.hole,mode:"lines+markers",name:"Hole |v|²",line:{dash:"dot"}}],

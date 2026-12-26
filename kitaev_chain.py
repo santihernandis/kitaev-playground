@@ -125,7 +125,10 @@ def self_energy_matrix(params=None, **opts) -> np.ndarray:
 def _eig_heff(heff):
     """Diagonalize H_eff = R diag(lam) R^-1; returns (lam, R, Rinv, cond, err)."""
     lam, R = np.linalg.eig(heff)
-    Rinv = np.linalg.inv(R)
+    try:
+        Rinv = np.linalg.inv(R)
+    except np.linalg.LinAlgError:       # defective H_eff: callers use fallbacks
+        return lam, R, np.zeros_like(R), np.inf, np.inf
     cond = np.linalg.cond(R)
     scale = max(np.abs(heff).max(), 1e-300)
     err = np.abs((R * lam[None, :]) @ Rinv - heff).max() / scale
@@ -549,8 +552,10 @@ def compute_occupation(sys, **opts):
         return res
     occ = occupation_analytic(sys["Lam"], sys["R"], sys["Rinv"], n,
                               _occupation_channels(p), p["Temp"], p["eta"])
+    # without any lead nothing fixes the occupation (the formula gives 0)
+    coupled = p["GammaL"] or p["GammaR"] or p["GammaT"]
     return {"Params": p, "Sites": np.arange(1, n + 1), "Occupation": occ,
-            "Diagnostics": {"Status": "OK", "Method": "analytic (digamma)",
+            "Diagnostics": {"Status": "OK" if coupled else "Undefined (all Γ = 0)", "Method": "analytic (digamma)",
                             "Condition": cond, "ReconstructionError": err,
                             "RefinementOK": True, "BoundaryOK": True,
                             "Warnings": []}}
