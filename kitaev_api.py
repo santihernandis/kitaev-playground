@@ -51,7 +51,10 @@ def solve(params_json):
     kw["nE"] = _grid_size(kw)
     _sys = kc.solve_kitaev(**kw)
     q = _sys["Params"]
-    return _out({"N": q["Nsite"], "nE": q["nE"], "Emax": q["Emax"],
+    # coupled resonances narrower than about 1.5 grid steps are under-resolved
+    width = -2 * _sys["Lam"].imag
+    narrow = bool(np.any((width > 1e-7) & (width < 1.5 * _sys["dE"])))
+    return _out({"N": q["Nsite"], "nE": q["nE"], "Emax": q["Emax"], "narrow": narrow,
                  "cond": _sys["EigCond"], "mSite": q["mSite"]})
 
 

@@ -152,6 +152,30 @@ def test_defective_heff_does_not_raise():
     assert np.allclose(G[1], np.linalg.inv(np.eye(2) - heff))
 
 
+def test_currents_cover_large_bias():
+    """Biases beyond Emax must not truncate the current integrals."""
+    s = _solve(Nsite=4, GammaT=0.3)
+    wide = kc.solve_kitaev(Nsite=4, GammaT=0.3, Emax=30.0, nE=30001)
+    bias = dict(muL=10.0, muR=-10.0, muT=4.0, Temp=0.1)
+    assert s["Params"]["Emax"] < 10
+    a, b = (kc.compute_current_profile(x, **bias) for x in (s, wide))
+    for key in ("BondCurrents", "CooperIn"):
+        assert np.abs(a[key] - b[key]).max() < 1e-5, key
+    for x, y in zip(a["LeadCurrents"], b["LeadCurrents"]):
+        assert abs(x["Current"] - y["Current"]) < 1e-5
+        c = kc.compute_current_integrand(s, "lead", x["Lead"], **bias)
+        assert np.isclose(np.trapezoid(c["Integrand"], c["E"]), x["Current"], atol=1e-10)
+    u, w = (kc.compute_transport(x, "Tip", **bias, nV=61) for x in (s, wide))
+    assert np.abs(u["iVals"] - w["iVals"]).max() < 1e-5
+
+
+def test_narrow_resonance_flag():
+    base = dict(Nsite=10, tHop=1.0, mu=0.0, Delta=0.5, GammaT=0.01, mSite=2)
+    flag = lambda g: json.loads(api.solve(json.dumps({**base, "GammaL": g, "GammaR": g})))["narrow"]
+    assert not flag(0.5)
+    assert flag(0.0)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

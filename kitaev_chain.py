@@ -207,33 +207,66 @@ def _leads(p):
     }
 
 
+TAIL_DE = 0.01    # energy step beyond +-Emax, where G^r is smooth
+
+
+def _segments(sys, reach):
+    """[(energies, step, G^r)] covering [-reach, reach]: the solved grid plus, if
+    reach > Emax, two coarser tails (computed on demand, last pair cached)."""
+    segs = [(sys["eGrid"], sys["dE"], sys["GList"])]
+    emax = sys["eGrid"][-1]
+    if reach <= emax:
+        return segs
+    hi = float(np.ceil(reach))
+    if sys.get("Tails", (None,))[0] != hi:
+        npts = int(np.ceil((hi - emax) / TAIL_DE)) + 1
+        eig = tuple(sys[k] for k in ("Lam", "R", "Rinv", "EigCond", "EigErr"))
+        sys.pop("Tails", None)                        # free the old pair first
+        tails = []
+        for e in (np.linspace(-hi, -emax, npts), np.linspace(emax, hi, npts)):
+            G = greens_function_grid(sys["Heff"], e + 1j * sys["Params"]["eta"], eig)
+            tails.append((e, e[1] - e[0], G))
+        sys["Tails"] = (hi, tails)
+    left, right = sys["Tails"][1]
+    return [left] + segs + [right]
+
+
+def _reach(biases, temp):
+    """Half-width of the window where the current integrands do not vanish."""
+    top = max(abs(b) for b in biases)
+    return top + 20 * temp if top else 0.0
+
+
 def compute_transport(sys, lead="Tip", **opts):
     p = {**sys["Params"], **opts}
     n, temp, Vmax, nV = p["Nsite"], p["Temp"], p["Vmax"], int(p["nV"])
-    e_grid, dE, G = sys["eGrid"], sys["dE"], sys["GList"]
 
     leads = _leads(p)
     target = leads[lead]
     others = [l for k, l in leads.items() if k != lead]
     jT, gT = target["site"] - 1, target["Gamma"]
 
-    rhoT = -G[:, jT, jT].imag / np.pi
-    absG2 = np.abs(G[:, jT, :]) ** 2
-
-    static = np.zeros_like(e_grid)
-    for l in others:
-        j = l["site"] - 1
-        fe = fermi_dirac(e_grid, l["mu"], temp)
-        fh = fermi_dirac(e_grid, -l["mu"], temp)
-        static += l["Gamma"] * (absG2[:, j] * fe + absG2[:, n + j] * fh)
-
     v_grid = np.linspace(-Vmax, Vmax, nV)
     dV = v_grid[1] - v_grid[0]
-    fe = fermi_dirac(e_grid[None, :], v_grid[:, None], temp)
-    fh = fermi_dirac(e_grid[None, :], -v_grid[:, None], temp)
-    gless = static[None, :] + gT * (absG2[None, :, jT] * fe + absG2[None, :, n + jT] * fh)
-    integrand = gT * (rhoT[None, :] * fe - gless / (2 * np.pi))
-    i_vals = _trapz(integrand, dE, axis=1)
+    reach = _reach([l["mu"] for l in others] + [Vmax], temp)
+
+    i_vals = 0.0
+    for e_grid, dE, G in _segments(sys, reach):
+        rhoT = -G[:, jT, jT].imag / np.pi
+        absG2 = np.abs(G[:, jT, :]) ** 2
+
+        static = np.zeros_like(e_grid)
+        for l in others:
+            j = l["site"] - 1
+            fe = fermi_dirac(e_grid, l["mu"], temp)
+            fh = fermi_dirac(e_grid, -l["mu"], temp)
+            static += l["Gamma"] * (absG2[:, j] * fe + absG2[:, n + j] * fh)
+
+        fe = fermi_dirac(e_grid[None, :], v_grid[:, None], temp)
+        fh = fermi_dirac(e_grid[None, :], -v_grid[:, None], temp)
+        gless = static[None, :] + gT * (absG2[None, :, jT] * fe + absG2[None, :, n + jT] * fh)
+        integrand = gT * (rhoT[None, :] * fe - gless / (2 * np.pi))
+        i_vals = i_vals + _trapz(integrand, dE, axis=1)
     g_vals = (i_vals[2:] - i_vals[:-2]) / (2 * dV)
 
     return {"Lead": lead, "Site": jT + 1, "Params": p, "vGrid": v_grid,
@@ -406,13 +439,12 @@ def _lead_columns_weights(sys, p, e_grid):
     return cols, np.array(weights)          # (6,), (6, nE)
 
 
-def _current_integrands(sys, p):
+def _current_integrands(sys, p, e_grid, G):
     """Energy integrands of every current: I = Int dE j(E).
 
     Returns (bond (nE, n-1), cooper (nE, n), [(lead name, site, (nE,))]).
     """
     n, t = p["Nsite"], p["tHop"]
-    e_grid, G = sys["eGrid"], sys["GList"]
     cols, w = _lead_columns_weights(sys, p, e_grid)
     gc = G[:, :n, :][:, :, cols]                      # (nE, n, 6)
     prod = gc[:, 1:, :] * np.conj(gc[:, :-1, :])      # (nE, n-1, 6)
@@ -442,32 +474,44 @@ def _current_integrands(sys, p):
     return bond, cooper, leads
 
 
+def _current_segments(sys, p):
+    """[(energies, step, (bond, cooper, leads))] over every energy segment."""
+    reach = _reach([p["muL"], p["muR"], p["muT"]], p["Temp"])
+    return [(e, dE, _current_integrands(sys, p, e, G)) for e, dE, G in _segments(sys, reach)]
+
+
 def compute_current_profile(sys, **opts):
     p = {**sys["Params"], **opts}
     n = p["Nsite"]
     if n < 2:
         return {"Params": p, "Bonds": np.array([]), "BondCurrents": np.array([]),
                 "CooperIn": np.array([]), "LeadCurrents": []}
-    dE = sys["dE"]
-    bond, cooper, leads = _current_integrands(sys, p)
+    segs = _current_segments(sys, p)
+    leads = segs[0][2][2]
     return {"Params": p, "Bonds": np.arange(1, n),
-            "BondCurrents": _trapz(bond, dE), "CooperIn": _trapz(cooper, dE),
-            "LeadCurrents": [{"Lead": name, "Site": site, "Current": _trapz(dens, dE)}
-                             for name, site, dens in leads]}
+            "BondCurrents": sum(_trapz(c[0], dE) for _, dE, c in segs),
+            "CooperIn": sum(_trapz(c[1], dE) for _, dE, c in segs),
+            "LeadCurrents": [{"Lead": name, "Site": site,
+                              "Current": sum(_trapz(c[2][k][2], dE) for _, dE, c in segs)}
+                             for k, (name, site, _) in enumerate(leads)]}
 
 
 def compute_current_integrand(sys, kind, key, **opts):
     """Integrand of one current. kind: "bond" (key = j), "sc" (key = site j)
     or "lead" (key = "Left", "Right" or "Tip")."""
     p = {**sys["Params"], **opts}
-    bond, cooper, leads = _current_integrands(sys, p)
-    if kind == "bond":
-        dens = bond[:, int(key) - 1]
-    elif kind == "sc":
-        dens = cooper[:, int(key) - 1]
-    else:
-        dens = next(d for name, _, d in leads if name == key)
-    return {"E": sys["eGrid"], "Integrand": dens, "Current": _trapz(dens, sys["dE"])}
+    es, js, total = [], [], 0.0
+    for e, dE, (bond, cooper, leads) in _current_segments(sys, p):
+        if kind == "bond":
+            dens = bond[:, int(key) - 1]
+        elif kind == "sc":
+            dens = cooper[:, int(key) - 1]
+        else:
+            dens = next(d for name, _, d in leads if name == key)
+        es.append(e)
+        js.append(dens)
+        total += _trapz(dens, dE)
+    return {"E": np.concatenate(es), "Integrand": np.concatenate(js), "Current": total}
 
 
 # ---- Occupation: closed form (digamma / logarithm) ------------------------
